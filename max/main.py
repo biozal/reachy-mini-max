@@ -8,6 +8,8 @@ import sys
 import threading
 import time
 
+import numpy as np
+
 from reachy_mini import ReachyMini
 
 from . import config
@@ -273,7 +275,29 @@ class Max:
         t = time.time()
         name, score = self.voices.identify(audio)
         print(f"   🗣  sounds like: {name or 'someone unknown'} (score {score:.2f}, {1000 * (time.time() - t):.0f} ms)")
+        self._heard = (audio, self.voices.closest(audio) if name is None else (name, score))
         return describe(name, score, True)
+
+    def _adapt_voice(self, seen: str) -> None:
+        """Learn a little more of a voice whenever Max is sure who's talking: a strong voice match,
+        or the camera recognised them while their voice is a plausible match (not someone else).
+        Runs in the background; long-enough utterances only."""
+        heard, self._heard = getattr(self, "_heard", None), None
+        if not heard or self.voices is None:
+            return
+        audio, (vname, vscore) = heard
+        if vname is None or len(audio) < config.VOICE_ADAPT_SECONDS * 16000:
+            return
+        face = re.search(r"\[Camera: the person in front of you is (?!someone)([^.\]]+)", seen)
+        sure = vscore >= config.VOICE_ADAPT_SCORE or (
+            face is not None and face.group(1).strip() == vname and vscore >= config.VOICE_ADAPT_WITH_FACE)
+        if not sure:
+            return
+
+        def run():
+            if self.voices.adapt(vname, audio):
+                print(f"   🗣  learned a little more of {vname}'s voice ({len(self.voices.auto.get(vname, []))} picked up)")
+        threading.Thread(target=run, daemon=True).start()
 
     def _name_for(self, text: str, mine: str) -> str | None:
         """Name in 'this is Sam' style phrases, or the owner for 'my face/voice'."""
@@ -283,19 +307,30 @@ class Max:
             name = config.OWNER
         return name
 
-    VOICE_PROMPTS = [
-        "The quick brown fox jumps over the lazy dog.",
-        "Max, what's the weather going to be like tomorrow morning?",
-        "Please remind me to call my mom at seven o'clock tonight.",
-        "My favorite things are pancakes, puppies, and sunny afternoons.",
-        "One, two, three, four, five, six, seven, eight, nine, ten.",
-        "Hey Max, can you tell me a fun fact about the ocean?",
+    # Short phrases to repeat (about three words: easy to say back), covering lots of speech sounds.
+    VOICE_PHRASES = [
+        "Good morning, Max.", "Turn it up.", "What time is it?", "Purple jazz zebras.",
+        "Thanks, buddy.", "Call me later.", "Sunny afternoon walks.", "Five, six, seven.",
+        "Check the weather.", "Shiny yellow umbrella.", "Play some music.", "Hello there, robot.",
     ]
-
+    # Easy questions, answered in your own words: natural speech is what Max needs to learn.
+    VOICE_QUESTIONS = [
+        "What did you have for breakfast today?",
+        "What are you working on right now?",
+        "What's your favorite movie, and why?",
+        "What kind of music do you like?",
+        "If you could travel anywhere, where would you go?",
+        "What's something that made you laugh recently?",
+        "What would your perfect weekend look like?",
+        "Tell me about a gadget you love.",
+    ]
     def _listen_once(self, seconds: float = 12.0):
-        """Capture one utterance, giving up after some seconds of silence."""
+        """Capture one utterance, giving up if nobody starts talking within some seconds.
+        Once they've started, let them finish (the deadline never cuts off someone mid-sentence)."""
         deadline = time.time() + seconds
-        return self.ears.listen(should_stop=lambda: time.time() > deadline)
+        started: list[bool] = []
+        return self.ears.listen(on_speech_start=lambda: started.append(True),
+                                should_stop=lambda: not started and time.time() > deadline)
 
     def _ask_name(self):
         """Ask who we're meeting; return (name, audio of their answer) or (None, None)."""
@@ -312,12 +347,29 @@ class Max:
                 return words[-1].capitalize(), audio
         return None, None
 
+    def _voice_chat(self, prompt: str, target_s: float = 15.0, max_wait_s: float = 35.0) -> list[np.ndarray]:
+        """Free talk: keep listening across pauses until ~target_s of speech (or max_wait_s)."""
+        self.say(prompt)
+        got: list[np.ndarray] = []
+        total, end = 0.0, time.time() + max_wait_s
+        while total < target_s and time.time() < end:
+            audio = self._listen_once(seconds=min(8.0, end - time.time()))
+            if audio is None:
+                if got:
+                    break             # they've stopped talking
+                continue
+            got.append(audio)
+            total += len(audio) / 16000
+        print(f"   🗣  free talk: {total:.0f}s in {len(got)} part(s)")
+        return got
+
     def learn_voice(self, text: str) -> None:
-        """Guided voice learning: get the name, then have them repeat a few sentences."""
+        """Guided voice learning, about two minutes: nine short phrases to repeat (about three words
+        each), four easy questions answered in your own words, then a self-test on a held-back clip."""
         if self.voices is None:
             self.say("Sorry, my voice recognition isn't working right now.")
             return
-        clips = []
+        clips: list[np.ndarray] = []
         name = self._name_for(text, "voice")
         if name is None:
             name, audio = self._ask_name()
@@ -327,23 +379,52 @@ class Max:
             if audio is not None and len(audio) >= 16000:
                 clips.append(audio)
             self.say(f"Nice to meet you, {name}!")
-        self.say(f"Okay {name}, I'll say a few short sentences. Repeat each one after me in your normal voice.")
-        for sentence in random.sample(self.VOICE_PROMPTS, 4):
-            self.say(f"Please say: {sentence}")
-            audio = self._listen_once()
-            if audio is None:
-                self.say("I didn't hear that one, let's keep going.")
-                continue
-            if len(audio) >= 16000:
-                clips.append(audio)
-            print(f"   🗣  sample {len(clips)} of {name}: {len(audio) / 16000:.1f}s")
+        self.say(f"Okay {name}! Two quick parts, about two minutes. First, repeat a few short phrases after me.")
+        said: list[np.ndarray] = []
+        for i, phrase in enumerate(random.sample(self.VOICE_PHRASES, 9), 1):
+            for attempt in range(2):
+                self.say(phrase if attempt == 0 else f"One more time: {phrase}")
+                audio = self._listen_once(seconds=8.0)
+                if audio is not None and len(audio) >= 0.4 * 16000:
+                    said.append(audio)
+                    break
+            print(f"   🗣  phrase {i}/9 for {name}: {'ok' if len(said) and said[-1] is audio else 'missed'}")
+        # Each phrase is too short to learn from alone: join them three at a time.
+        clips += [np.concatenate(said[i:i + 3]) for i in range(0, len(said), 3) if len(said[i:i + 3]) >= 2]
+        self.say("Nice! Now a few easy questions. Just answer in your own words.")
+        for i, q in enumerate(random.sample(self.VOICE_QUESTIONS, 4), 1):
+            got = self._voice_chat(q, target_s=8.0, max_wait_s=20.0)
+            clips += got
+            print(f"   🗣  answer {i}/4 for {name}: {sum(len(a) for a in got) / 16000:.0f}s")
+
+        # Self-test: hold one answer back, learn from the rest, then see how well it matches.
+        test = None
+        if len(clips) >= 6:
+            test = clips.pop(random.randrange(1, min(len(clips), 11)))
         n = self.voices.enroll(name, clips) if clips else 0
-        print(f"   🗣  learned {n} voiceprints of {name}")
+        print(f"   🗣  learned {n} voiceprints of {name} from {len(clips)} clips")
         self._play(chirp("wake"))
-        if n >= 3:
-            self.say(f"Got it! I'll know your voice now, {name}.")
-        else:
+        if n < 3:
             self.say("Hmm, I didn't hear enough to remember your voice. Let's try again in a quiet moment.")
+            return
+        score = None
+        if test is not None:
+            e = self.voices.embed(test)
+            if e is not None:
+                who, score = self.voices.closest_emb(e)
+                score = score if who == name else 0.0
+                print(f"   🗣  self-test on a held-back clip: {score:.2f} (need {config.VOICE_MATCH})")
+            self.voices.enroll(name, [test])         # then learn from it too
+        if score is None:
+            self.say(f"Got it! I'll know your voice now, {name}.")
+        elif score >= config.VOICE_MATCH + 0.15:
+            self.say(f"Got it, {name}! I tested myself on one of your answers and recognised you easily.")
+        elif score >= config.VOICE_MATCH:
+            self.say(f"Got it, {name}. I recognised you in my test, but only just. "
+                     "Talking to me normally will help me learn more.")
+        else:
+            self.say(f"I learned your voice, {name}, but my own test didn't recognise you. "
+                     "It might be noisy here. Let's try again in a quieter moment.")
 
     def sing(self, text: str) -> None:
         """Sing a little bee-boop song, antennas dancing on every note."""
@@ -550,7 +631,9 @@ class Max:
                 self._play(chirp("wake"))
                 self.say(random.choice(["Yes?", "I'm listening!", "Beep! What's up?", "Hi! How can I help?"]))
             else:
-                self.answer(text, name_heard=heard_name, seen=self._carry_over(self._who(looks, self._hear_who(audio))))
+                seen = self._who(looks, self._hear_who(audio))
+                self._adapt_voice(seen)
+                self.answer(text, name_heard=heard_name, seen=self._carry_over(seen))
             self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
 
 

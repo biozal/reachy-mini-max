@@ -149,10 +149,15 @@ FACE_ID = True                # recognise known faces with the camera, on-device
 CAMERA_INDEX = 0              # AVFoundation index of the Reachy Mini Camera
 CARRY_OVER_SECONDS = 120      # still the same person if recognised this recently and nothing says otherwise
 ANTENNA_REST = True           # switch the antenna motors off while still (they buzz holding position)
+FACE_VISION = True            # follow people with Apple Vision (faces, upper bodies, head angle); macOS
+FACE_NEURAL_ENGINE = True     # face detection/recognition on the Neural Engine (onnxruntime + CoreML)
 CAMERA_GSTREAMER = False       # read the camera with GStreamer at CAMERA_FPS (falls back to OpenCV)
 CAMERA_FPS = 15               # frames/s Max looks at (the camera itself always streams 60)
 TRACK_IDLE_HZ = 3             # face checks per second when nobody has been seen for a while
-VOICE_MATCH = 0.45            # voice similarity needed to name a speaker (tune with the "voice ~" scores in the log)
+VOICE_ADAPT_SECONDS = 2.0     # learn from utterances at least this long...
+VOICE_ADAPT_SCORE = 0.45      # ...when the voice alone is a strong match, or
+VOICE_ADAPT_WITH_FACE = 0.25  # ...the camera recognised them and the voice is at least this close
+VOICE_MATCH = 0.32            # voice similarity needed to name a speaker; other voices score <= 0.13 (scripts/calibrate_voice.py)
 VOICE_ID = True               # recognise known voices, on-device (prints in data/max.db)
 FOLLOW_VOICE = True           # when he can't see you, his head follows your voice (mic array direction)
 FOLLOW_FACES = True           # Max's head follows the face in front of him (his own camera code, no leak)

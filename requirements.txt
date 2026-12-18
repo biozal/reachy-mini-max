@@ -13,6 +13,7 @@ soundfile==0.14.0
 scipy==1.18.1
 numpy==2.5.5
 opencv-python-headless==5.1.0.95   # face detection/recognition (YuNet + SFace)
+pyobjc-framework-Vision==13.1; sys_platform == "darwin"   # Apple Vision: follow faces and bodies (macOS)
 speechbrain==1.1.2          # voice recognition (ECAPA voiceprints)
 ddgs==9.16.1                # DuckDuckGo search tool
 trafilatura==2.4.0          # reads web pages for the LLM

@@ -24,6 +24,7 @@ MATCH = 0.40        # cosine similarity needed to call it a match (SFace's own c
 # A face that doesn't match is only called a stranger when the view was good enough to judge:
 # turned sideways or tiny (far away) faces score low even for people Max knows.
 TURNED = 0.30       # nose offset from between the eyes, in eye-distances: beyond this the head is turned
+TURNED_DEG = 30     # with Apple Vision: head turned more than this (degrees) = not a good look
 MIN_FACE_PX = 40    # narrower than this (in a 960-wide frame) is too small to judge
 WORK_WIDTH = 960    # frames are kept at this width (recognition works on these)
 DETECT_WIDTH = 960  # full width: at 480 a face across the room (~20 px) became too small to find
@@ -44,8 +45,28 @@ class Eyes:
         self._lock = threading.Lock()
         self._net_lock = threading.Lock()   # the OpenCV nets are not thread-safe
         self.last_brightness = 0.0
-        self._det = cv2.FaceDetectorYN.create(str(DETECTOR), "", (320, 320), 0.7, 0.3, 50)
-        self._rec = cv2.FaceRecognizerSF.create(str(RECOGNIZER), "")
+        self._det = self._rec = None
+        if getattr(config, "FACE_NEURAL_ENGINE", False):
+            try:   # same models on Apple's Neural Engine: ~4x less CPU, identical results
+                from .face_ane import AneDetector, AneRecognizer
+                self._det = AneDetector(str(DETECTOR), 0.7, 0.3, 50)
+                self._rec = AneRecognizer(str(RECOGNIZER))
+                print("[faces] running on the Neural Engine")
+            except Exception as e:
+                print(f"[faces] Neural Engine unavailable ({e}); using OpenCV")
+                self._det = self._rec = None
+        # Following people: Apple Vision (faces + upper bodies + head angle) when available.
+        self._vision = None
+        if getattr(config, "FACE_VISION", False) and sys.platform == "darwin":
+            try:
+                from .face_vision import VisionFinder
+                self._vision = VisionFinder()
+                print("[faces] following with Apple Vision (faces + bodies)")
+            except Exception as e:
+                print(f"[faces] Apple Vision unavailable ({e}); following with YuNet")
+        if self._det is None:
+            self._det = cv2.FaceDetectorYN.create(str(DETECTOR), "", (320, 320), 0.7, 0.3, 50)
+            self._rec = cv2.FaceRecognizerSF.create(str(RECOGNIZER), "")
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         self._luts: dict[float, np.ndarray] = {}
         self.known: dict[str, list[np.ndarray]] = self._load()
@@ -179,15 +200,30 @@ class Eyes:
         h0, w0 = f.shape[:2]
         if w0 > DETECT_WIDTH:
             f = cv2.resize(f, (DETECT_WIDTH, h0 * DETECT_WIDTH // w0), interpolation=cv2.INTER_AREA)
-        with self._net_lock:
+        out = None
+        if self._vision is not None:
             g = self._brighten(f)
             h, w = g.shape[:2]
-            self._det.setInputSize((w, h))
-            _, dets = self._det.detect(g)
-        out = None
-        if dets is not None and len(dets):
-            d = max(dets, key=lambda d: d[2] * d[3])
-            out = ((d[0] + d[2] / 2) / w, (d[1] + d[3] / 2) / h)
+            try:
+                faces, bodies = self._vision.find(g)
+            except Exception as e:
+                print(f"[faces] Vision: {e}")
+                faces, bodies = [], []
+            if faces:
+                d = faces[0]
+                out = ((d["x"] + d["w"] / 2) / w, (d["y"] + d["h"] / 2) / h)
+            elif bodies:          # face turned away or too dark: aim at the head end of the body
+                d = bodies[0]
+                out = ((d["x"] + d["w"] / 2) / w, (d["y"] + 0.2 * d["h"]) / h)
+        else:
+            with self._net_lock:
+                g = self._brighten(f)
+                h, w = g.shape[:2]
+                self._det.setInputSize((w, h))
+                _, dets = self._det.detect(g)
+            if dets is not None and len(dets):
+                d = max(dets, key=lambda d: d[2] * d[3])
+                out = ((d[0] + d[2] / 2) / w, (d[1] + d[3] / 2) / h)
         self._ff_t, self._ff_last = t, (None if out is None else (*out, time.time() - t))
         return None if out is None else (*out, time.time() - t)
 
@@ -246,9 +282,17 @@ class Eyes:
         if f is None:
             return []
         people = []
-        for d, emb in self._faces(f):
+        faces = self._faces(f)
+        vfaces = []
+        if faces and self._vision is not None:
+            try:
+                vfaces, _ = self._vision.find(self._brighten(f), bodies=False)
+            except Exception as e:
+                print(f"[faces] Vision: {e}")
+        for d, emb in faces:
             name, score = self._match(emb)
-            turned = abs(turn_of(d)) > TURNED
+            yaw = _vision_yaw(d, vfaces)
+            turned = abs(yaw) > TURNED_DEG if yaw is not None else abs(turn_of(d)) > TURNED
             small = d[2] * WORK_WIDTH / f.shape[1] < MIN_FACE_PX
             people.append({"name": name, "score": round(score, 2),
                            "size": float(d[2] / f.shape[1]), "x": float((d[0] + d[2] / 2) / f.shape[1]),
@@ -294,6 +338,17 @@ class Eyes:
         """Store known faces in Max's memory database."""
         from .memory import get_memory
         get_memory().save_prints("face", {k: v for k, v in self.known.items() if v})
+
+
+def _vision_yaw(d: np.ndarray, vfaces: list[dict]) -> float | None:
+    """Head angle Vision measured for the YuNet face d (matched by centre), if any."""
+    cx, cy = d[0] + d[2] / 2, d[1] + d[3] / 2
+    best = None
+    for v in vfaces:
+        dist = np.hypot(v["x"] + v["w"] / 2 - cx, v["y"] + v["h"] / 2 - cy)
+        if dist < max(d[2], v["w"]) and (best is None or dist < best[0]) and v.get("yaw") is not None:
+            best = (dist, v["yaw"])
+    return None if best is None else best[1]
 
 
 def turn_of(d: np.ndarray) -> float:

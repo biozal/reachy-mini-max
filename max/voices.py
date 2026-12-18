@@ -18,6 +18,9 @@ SR = 16000
 MIN_SECONDS = 1.0     # shorter utterances don't say enough about a voice
 WINDOW_S = 3.0        # enrolment audio is cut into windows of this length
 KEEP = 80             # voiceprints kept per person
+AUTO_KEEP = 40        # voiceprints Max picked up by himself in conversation (separate, newest kept)
+AUTO_SUFFIX = "~auto" # how those are stored in the database (never shown as a person)
+REDUNDANT = 0.92      # an auto print this close to one we have adds nothing
 
 
 class Voices:
@@ -30,7 +33,13 @@ class Voices:
         self._model = EncoderClassifier.from_hparams(source=str(MODEL_DIR), savedir=str(MODEL_DIR),
                                                      run_opts={"device": "cpu"})
         self._lock = threading.Lock()
-        self.known: dict[str, list[np.ndarray]] = self._load()
+        self.known: dict[str, list[np.ndarray]] = {}   # taught on purpose ("learn my voice")
+        self.auto: dict[str, list[np.ndarray]] = {}    # picked up while talking (see adapt())
+        for name, embs in self._load().items():
+            if name.endswith(AUTO_SUFFIX):
+                self.auto[name[:-len(AUTO_SUFFIX)]] = embs
+            else:
+                self.known[name] = embs
 
     def embed(self, audio: np.ndarray) -> np.ndarray | None:
         """Voiceprint of one stretch of speech (16 kHz float32), or None if too short."""
@@ -48,8 +57,13 @@ class Voices:
         e = self.embed(audio)
         if e is None:
             return None, 0.0
+        return self.closest_emb(e)
+
+    def closest_emb(self, e: np.ndarray) -> tuple[str | None, float]:
+        """closest() for a voiceprint already computed."""
         best, best_s = None, -1.0
         for name, embs in self.known.items():
+            embs = embs + self.auto.get(name, [])
             sims = sorted((float(np.dot(v, e)) for v in embs), reverse=True)
             s = float(np.mean(sims[:3]))          # average of the 3 closest: steadier than the max
             if s > best_s:
@@ -82,8 +96,24 @@ class Voices:
             self._save()
         return len(got)
 
+    def adapt(self, name: str, audio: np.ndarray) -> bool:
+        """Add a voiceprint of someone Max is already sure about (keeps him in tune with the room,
+        the mic and the person's everyday voice). Returns True if it was kept."""
+        if name not in self.known:
+            return False
+        e = self.embed(audio)
+        if e is None:
+            return False
+        have = self.known[name] + self.auto.get(name, [])
+        if have and max(float(np.dot(v, e)) for v in have) >= REDUNDANT:
+            return False
+        self.auto[name] = (self.auto.get(name, []) + [e])[-AUTO_KEEP:]
+        self._save()
+        return True
+
     def forget(self, name: str) -> bool:
         """Delete a person's voiceprints; True if they were known."""
+        self.auto.pop(name, None)
         if self.known.pop(name, None) is None:
             return False
         self._save()
@@ -99,7 +129,9 @@ class Voices:
     def _save(self) -> None:
         """Store known voices in Max's memory database."""
         from .memory import get_memory
-        get_memory().save_prints("voice", {k: v for k, v in self.known.items() if v})
+        prints = {k: v for k, v in self.known.items() if v}
+        prints.update({k + AUTO_SUFFIX: v for k, v in self.auto.items() if v and k in self.known})
+        get_memory().save_prints("voice", prints)
 
 
 def describe(name: str | None, score: float, enrolled: bool) -> str:
