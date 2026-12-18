@@ -26,6 +26,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -158,9 +159,10 @@ def fetch(src: dict) -> list[dict]:
         return fetch_llms_txt(name, src["url"])
     if src["type"] == "git":
         with tempfile.TemporaryDirectory() as tmp:
-            subprocess.run(["git", "clone", "-q", "--depth", "1", src["url"], tmp], check=True)
+            # "--": a URL can never be taken as a git option
+            subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src["url"], tmp], check=True)
             web = src["url"].removesuffix(".git")
-            base = f"{web}/blob/HEAD" if "github.com" in web else web
+            base = f"{web}/blob/HEAD" if urlparse(web).hostname == "github.com" else web
             return read_files(name, Path(tmp), src["include"], base)
     if src["type"] == "dir":
         return read_files(name, Path(src["path"]).expanduser(), src["include"])
