@@ -1,0 +1,58 @@
+{
+  "about": "Questions for scripts/interview.py. Each answer is turned into facts in Max's memory. 'pin': true means the facts are always in Max's prompt (keep that for the essentials). Add, remove or reword freely; ids must stay unique.",
+  "sections": [
+    {"id": "basics", "title": "The basics", "questions": [
+      {"id": "call-you", "q": "What should Max call you? Any nickname you like, or one you hate?", "pin": true},
+      {"id": "about-you", "q": "Tell Max about yourself in a few sentences: what you do, where you're from, what you're into.", "pin": true},
+      {"id": "birthday", "q": "When's your birthday? (Max may wish you a happy one.)", "pin": true},
+      {"id": "fun-facts", "q": "Two or three fun or surprising facts about you."}
+    ]},
+    {"id": "people", "title": "Your people", "questions": [
+      {"id": "household", "q": "Who lives with you? Names, how they're related to you, ages of kids, pets.", "pin": true},
+      {"id": "family-birthdays", "q": "Birthdays and anniversaries Max should know about?"},
+      {"id": "friends", "q": "Friends or family who come up a lot in conversation, and who they are to you?"},
+      {"id": "guests", "q": "Anything Max should NOT share with guests or other people in the house?", "pin": true}
+    ]},
+    {"id": "daily", "title": "Your days", "questions": [
+      {"id": "routine", "q": "What does a normal weekday look like for you? When do you start, eat, finish, go to bed?"},
+      {"id": "work", "q": "What's your job, and what do you actually work on day to day?"},
+      {"id": "work-tools", "q": "Tools, languages, apps or gear you use all the time?"},
+      {"id": "help-with", "q": "What would you most like Max to help with or remind you about?"},
+      {"id": "pet-peeves", "q": "What are your pet peeves?"}
+    ]},
+    {"id": "movies", "title": "Movies and TV", "questions": [
+      {"id": "fav-movies", "q": "Your all-time favorite movies, and why?"},
+      {"id": "fav-shows", "q": "Favorite TV shows, past or present?"},
+      {"id": "quotes", "q": "Movie lines you quote all the time?"},
+      {"id": "movie-hot-takes", "q": "A movie opinion you'll defend to the death (best or worst sequel, overrated classics...)?"},
+      {"id": "fav-characters", "q": "Favorite characters, robots or heroes?"}
+    ]},
+    {"id": "music", "title": "Music", "questions": [
+      {"id": "fav-bands", "q": "Favorite bands and artists?"},
+      {"id": "fav-songs", "q": "Songs you never skip? A go-to karaoke song?"},
+      {"id": "concerts", "q": "Best concert you've been to, or one you wish you'd seen?"},
+      {"id": "music-dislikes", "q": "Music you can't stand?"},
+      {"id": "instruments", "q": "Do you play anything, or wish you did?"}
+    ]},
+    {"id": "games", "title": "Games", "questions": [
+      {"id": "fav-games", "q": "Favorite video games of all time?"},
+      {"id": "first-console", "q": "Your first console or computer, and what you played on it?"},
+      {"id": "playing-now", "q": "What are you playing these days, if anything?"}
+    ]},
+    {"id": "interests", "title": "Everything else you love", "questions": [
+      {"id": "hobbies", "q": "Hobbies and things you do for fun?"},
+      {"id": "sports", "q": "Teams you follow, and how seriously you take it?"},
+      {"id": "food", "q": "Favorite foods, restaurants, drinks? Anything you won't eat, or are allergic to?", "pin": true},
+      {"id": "books", "q": "Favorite books or authors?"},
+      {"id": "places", "q": "Favorite places you've been, or want to go?"},
+      {"id": "opinions", "q": "Strong opinions on anything else? Tabs or spaces, pineapple on pizza, best decade, anything."}
+    ]},
+    {"id": "max", "title": "How Max should be", "questions": [
+      {"id": "sarcasm", "q": "How much sarcasm can you take from Max (none, a little, a lot, roast me)? And with other people in the house?", "pin": true},
+      {"id": "off-limits", "q": "Topics Max should never joke about?", "pin": true},
+      {"id": "humor", "q": "What makes you laugh? Comedians, shows, kinds of jokes?"},
+      {"id": "max-opinions", "q": "Anything you'd like Max himself to love, hate or have an opinion about?"},
+      {"id": "anything-else", "q": "Anything else Max should know about you?"}
+    ]}
+  ]
+}

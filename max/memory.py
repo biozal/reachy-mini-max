@@ -7,6 +7,9 @@ data/max.db (git-ignored) holds:
   people        everyone Max has learned to recognise
   face_prints   face embeddings per person (128 numbers each; never photos)
   voice_prints  voice embeddings per person (192 numbers each; never recordings)
+  knowledge     reference cards and style examples loaded from knowledge/ (pop culture, how Max
+                talks), with their own vector index knowledge_vectors; kept apart from personal
+                facts so they never crowd them out
   meta          schema version and which embedding model built the index
 
 Text embeddings come from a local embedding model served by LM Studio (nomic-embed-text by
@@ -28,7 +31,7 @@ import numpy as np
 
 from . import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DUPLICATE_SIM = 0.95   # a new fact this similar to an old one replaces it (newer info wins).
                        # Measured with nomic-embed: favourite colour blue->green 0.97, May 3rd->4th 0.995,
                        # but "likes pepperoni pizza" vs "likes mushroom pizza" (both true) 0.91.
@@ -70,6 +73,20 @@ class Memory:
                 CREATE VIRTUAL TABLE IF NOT EXISTS fact_vectors USING vec0(
                     embedding float[{config.EMBED_DIM}] distance_metric=cosine
                 );
+                CREATE TABLE IF NOT EXISTS knowledge (
+                    id      INTEGER PRIMARY KEY,
+                    key     TEXT NOT NULL UNIQUE,         -- pack:card-id
+                    pack    TEXT NOT NULL,                -- file it came from, e.g. robots
+                    kind    TEXT NOT NULL,                -- card | style | doc
+                    title   TEXT NOT NULL,
+                    text    TEXT NOT NULL,                -- what Max is shown
+                    hash    TEXT NOT NULL,                -- to skip unchanged entries on reload
+                    updated REAL NOT NULL
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_vectors USING vec0(
+                    kind text partition key,              -- search each kind on its own
+                    embedding float[{config.EMBED_DIM}] distance_metric=cosine
+                );
                 CREATE TABLE IF NOT EXISTS people (
                     id      INTEGER PRIMARY KEY,
                     name    TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -88,7 +105,7 @@ class Memory:
                     created   REAL NOT NULL
                 );
             """)
-            self.db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
             self.db.execute("INSERT OR IGNORE INTO meta VALUES ('embed_model', ?)", (config.EMBED_MODEL,))
 
     # --- embeddings ----------------------------------------------------------------------
@@ -147,16 +164,22 @@ class Memory:
             (vec.astype(np.float32).tobytes(), k)).fetchall()
         return [(rid, 1.0 - dist) for rid, dist in rows]
 
+    def query_vector(self, query: str) -> np.ndarray | None:
+        """Embedding of a search query (compute once, pass to several searches)."""
+        vec = self.embed([query], kind="query")
+        return None if vec is None else vec[0]
+
     def search(self, query: str, k: int | None = None, min_sim: float | None = None,
-               include_pinned: bool = False) -> list[dict]:
+               include_pinned: bool = False, vec: np.ndarray | None = None) -> list[dict]:
         """Facts most related to query: [{'id', 'text', 'sim', 'source', 'pinned'}], best first."""
         k = k or config.MEMORY_TOP_K
         min_sim = config.MEMORY_MIN_SIM if min_sim is None else min_sim
-        vec = self.embed([query], kind="query")
+        if vec is None:
+            vec = self.query_vector(query)
         if vec is None:
             return []
         with self._lock:
-            hits = self._nearest(vec[0], k + (0 if include_pinned else len(self.pinned())))
+            hits = self._nearest(vec, k + (0 if include_pinned else len(self.pinned())))
             out = []
             for fid, sim in hits:
                 row = self.db.execute("SELECT text, source, pinned FROM facts WHERE id = ?", (fid,)).fetchone()
@@ -202,6 +225,9 @@ class Memory:
         with self._lock:
             q = lambda sql: self.db.execute(sql).fetchone()[0]  # noqa: E731
             return {"facts": q("SELECT count(*) FROM facts"), "pinned": q("SELECT count(*) FROM facts WHERE pinned=1"),
+                    "cards": q("SELECT count(*) FROM knowledge WHERE kind='card'"),
+                    "style": q("SELECT count(*) FROM knowledge WHERE kind='style'"),
+                    "docs": q("SELECT count(*) FROM knowledge WHERE kind='doc'"),
                     "people": q("SELECT count(*) FROM people"), "face_prints": q("SELECT count(*) FROM face_prints"),
                     "voice_prints": q("SELECT count(*) FROM voice_prints")}
 
@@ -222,6 +248,121 @@ class Memory:
                                 [(fid, v.tobytes()) for (fid, _), v in zip(rows, vecs)])
             self.db.execute("INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (config.EMBED_MODEL,))
         return len(rows)
+
+    # --- knowledge (packs and style examples from knowledge/) -----------------------------
+    def load_knowledge_file(self, path: Path, kind: str) -> dict:
+        """Load one JSONL file: a card pack (kind 'card'), style examples ('style') or documentation
+        sections from scripts/ingest_docs.py ('doc'). Unchanged
+        entries are skipped, changed ones re-embedded, and entries gone from the file removed.
+        Returns {'added', 'changed', 'removed', 'skipped'}."""
+        import hashlib
+        import json
+        pack = path.stem
+        entries = {}
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                print(f"[memory] {path.name}:{n}: invalid JSON, skipped", flush=True)
+                continue
+            if kind == "style":
+                if not (e.get("user") and e.get("max")):
+                    continue
+                key = f"{pack}:{hashlib.sha1(e['user'].encode()).hexdigest()[:12]}"
+                title, text = e["user"], f"Someone says: {e['user']} / Max: {e['max']}"
+                embed_text = e["user"]
+            elif kind == "doc":
+                if not (e.get("id") and e.get("text")):
+                    continue
+                key, title = f"{pack}:{e['id']}", e.get("title", "")
+                text = f"{title} ({e.get('source', '')}): {e['text']}"
+                embed_text = f"{title}\n{e['text']}"
+            else:
+                if not (e.get("id") and e.get("title")):
+                    continue
+                key, title, text = f"{pack}:{e['id']}", e["title"], card_text(e)
+                embed_text = card_embed_text(e)
+            entries[key] = (title, text, embed_text, hashlib.sha1((text + embed_text).encode()).hexdigest())
+        with self._lock:
+            old = dict(self.db.execute("SELECT key, hash FROM knowledge WHERE pack = ? AND kind = ?", (pack, kind)))
+        todo = [k for k, v in entries.items() if old.get(k) != v[3]]
+        stats = {"added": sum(k not in old for k in todo), "changed": sum(k in old for k in todo),
+                 "removed": 0, "skipped": len(entries) - len(todo)}
+        step = 16 if kind == "doc" else 64
+        for i in range(0, len(todo), step):                    # embed in batches
+            batch = todo[i:i + step]
+            if len(todo) > 200 and i % 320 == 0:
+                print(f"  embedding {path.name}: {i}/{len(todo)}", flush=True)
+            vecs = self.embed([entries[k][2] for k in batch])
+            if vecs is None:
+                raise RuntimeError(f"embedding model unavailable ({config.EMBED_MODEL}); is LM Studio running?")
+            now = time.time()
+            with self._lock, self.db:
+                for k, v in zip(batch, vecs):
+                    title, text, _, h = entries[k]
+                    row = self.db.execute("SELECT id FROM knowledge WHERE key = ?", (k,)).fetchone()
+                    if row:
+                        self.db.execute("UPDATE knowledge SET title=?, text=?, hash=?, updated=? WHERE id=?",
+                                        (title, text, h, now, row[0]))
+                        self.db.execute("DELETE FROM knowledge_vectors WHERE rowid = ?", (row[0],))
+                        kid = row[0]
+                    else:
+                        kid = self.db.execute(
+                            "INSERT INTO knowledge (key, pack, kind, title, text, hash, updated) VALUES (?,?,?,?,?,?,?)",
+                            (k, pack, kind, title, text, h, now)).lastrowid
+                    self.db.execute("INSERT INTO knowledge_vectors (rowid, kind, embedding) VALUES (?, ?, ?)",
+                                    (kid, kind, v.tobytes()))
+        gone = [k for k in old if k not in entries]
+        with self._lock, self.db:
+            for k in gone:
+                kid = self.db.execute("SELECT id FROM knowledge WHERE key = ?", (k,)).fetchone()[0]
+                self.db.execute("DELETE FROM knowledge WHERE id = ?", (kid,))
+                self.db.execute("DELETE FROM knowledge_vectors WHERE rowid = ?", (kid,))
+        stats["removed"] = len(gone)
+        return stats
+
+    def load_knowledge(self, root: Path | None = None) -> dict[str, dict]:
+        """Load every pack and style file under knowledge/ (and knowledge/local/). Packs whose
+        file was deleted are removed from the database too."""
+        root = Path(root or config.KNOWLEDGE_DIR)
+        files = sorted((root / "packs").glob("*.jsonl")) + sorted((root / "local").glob("*.jsonl"))
+        files += [root / "style.jsonl"] if (root / "style.jsonl").exists() else []
+        out = {}
+        for f in files:
+            kind = "style" if f.name.startswith("style") else "doc" if f.name.startswith("docs-") else "card"
+            out[f.name] = self.load_knowledge_file(f, kind)
+        present = {f.stem for f in files}
+        with self._lock:
+            stale = [p for (p,) in self.db.execute("SELECT DISTINCT pack FROM knowledge") if p not in present]
+        for p in stale:
+            with self._lock, self.db:
+                ids = [i for (i,) in self.db.execute("SELECT id FROM knowledge WHERE pack = ?", (p,))]
+                self.db.executemany("DELETE FROM knowledge_vectors WHERE rowid = ?", [(i,) for i in ids])
+                self.db.execute("DELETE FROM knowledge WHERE pack = ?", (p,))
+            out[f"{p} (file gone)"] = {"removed": len(ids)}
+        return out
+
+    def search_knowledge(self, vec: np.ndarray, kind: str, k: int, min_sim: float) -> list[dict]:
+        """Closest knowledge entries of one kind ('card', 'style' or 'doc') to a query vector."""
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT rowid, distance FROM knowledge_vectors WHERE embedding MATCH ? AND k = ? AND kind = ? "
+                "ORDER BY distance", (vec.astype(np.float32).tobytes(), k * 4, kind)).fetchall()
+            out, bodies = [], set()
+            for kid, dist in rows:
+                r = self.db.execute("SELECT title, text, pack FROM knowledge WHERE id = ?", (kid,)).fetchone()
+                if not r or 1 - dist < min_sim:
+                    continue
+                body = r[1].split("): ", 1)[-1][:300]    # docs repeat sections (e.g. release notes per SDK)
+                if body in bodies:
+                    continue
+                bodies.add(body)
+                out.append({"title": r[0], "text": r[1], "pack": r[2], "sim": round(1 - dist, 3)})
+                if len(out) == k:
+                    break
+        return out
 
     # --- imports -------------------------------------------------------------------------
     def sync_profile(self) -> int:
@@ -280,6 +421,24 @@ class Memory:
         self.save_prints(kind, known)
         path.rename(path.with_suffix(path.suffix + ".imported"))
         return sum(len(data[n]) for n in data.files)
+
+
+def card_text(c: dict) -> str:
+    """How a reference card is shown to Max: compact, one line."""
+    head = c["title"] + (f" ({c['year']})" if c.get("year") else "")
+    parts = [f"{head}: {c.get('about', '')}"]
+    if c.get("quotes"):
+        parts.append("Lines: " + " / ".join(f'"{q}"' for q in c["quotes"]))
+    if c.get("max_take"):
+        parts.append(f"Your take: {c['max_take']}")
+    return " ".join(parts)
+
+
+def card_embed_text(c: dict) -> str:
+    """What a card is searched by: title, themes, situations it fits, summary and lines."""
+    return ". ".join(filter(None, [
+        c["title"], ", ".join(c.get("themes", [])), "; ".join(c.get("use_when", [])),
+        c.get("about", ""), " ".join(c.get("quotes", [])), ", ".join(c.get("characters", []))]))
 
 
 _memory: Memory | None = None

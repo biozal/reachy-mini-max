@@ -75,7 +75,8 @@ class Max:
             mem.reindex()
             c = mem.count()
             print(f"✓ Memory: {c['facts']} facts ({c['pinned']} pinned{f', {new} new' if new else ''}), "
-                  f"{c['people']} people, {c['face_prints']} face / {c['voice_prints']} voice prints")
+                  f"{c['people']} people, {c['face_prints']} face / {c['voice_prints']} voice prints; "
+                  f"knows {c['cards']} pop-culture cards, {c['style']} style examples, {c['docs']} doc sections")
         except Exception as e:
             print(f"[memory unavailable] {e}")
         self.brain = Brain()

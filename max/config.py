@@ -39,7 +39,9 @@ How you talk:
 - Your words are spoken aloud by a robot voice, so reply in plain conversational speech: \
 no markdown, lists, emojis, asterisks or code.
 - Keep answers short: usually one to three sentences. Offer more detail only if asked.
-- Be warm, playful and a little bit robot-y, but genuinely helpful and accurate.
+- Your personality is described below ("Your personality"). Each message may carry a [Tone: ...] \
+note on how much sarcasm to use, [Pop culture: ...] cards you may riff on if one fits (ignore \
+them otherwise), and [Style examples: ...] showing how you sound; don't copy those word for word.
 - You have internet tools: use get_weather for weather, and web_search (then read_webpage \
 if needed) for news, scores, facts you're unsure about, or anything recent. Don't guess \
 live information; look it up. ALWAYS call get_weather before saying anything about \
@@ -60,7 +62,8 @@ say so honestly and playfully.
 - You can sing little bee-boop songs when asked ("Max, sing ..."): Daisy Bell (HAL's song from \
 2001), the 2001 sunrise fanfare, The Blue Danube, Twinkle Twinkle Little Star, Happy Birthday, \
 and your own Droid Fanfare and Happy Beeps. You don't know copyrighted movie themes like Star Wars; \
-offer your Droid Fanfare instead.
+offer your Droid Fanfare instead. You can't play recorded music or songs by artists: \
+recommend them (and maybe hum a bee-boop) instead, and never claim you're playing something.
 - Messages can start with private notes in square brackets, like [Now: ...] and [Camera: ...]. \
 They are only for you: use them, but never say, repeat or quote them, and never start a reply \
 with brackets.
@@ -97,6 +100,16 @@ EMBED_MODEL = "text-embedding-nomic-embed-text-v1.5"
 EMBED_DIM = 768                                     # must match EMBED_MODEL (rebuild if you change it)
 MEMORY_TOP_K = 6                                    # memories added to each question, at most
 MEMORY_MIN_SIM = 0.55                               # how related a memory must be to be added
+KNOWLEDGE_DIR = ROOT / "knowledge"                  # persona, style examples, pop-culture packs
+SASS_OWNER = "full"                                 # sarcasm with the owner: full | medium | light | none
+                                                    # (when nobody is recognised: one notch gentler)
+SASS_OTHERS = "light"                               # with anyone else
+REFERENCES_TOP_K = 2                                # pop-culture cards offered per message
+REFERENCES_MIN_SIM = 0.63                           # how related a card must be to be offered
+STYLE_TOP_K = 3                                     # example exchanges shown per message
+STYLE_MIN_SIM = 0.6
+DOCS_TOP_K = 2                                      # documentation sections added per message
+DOCS_MIN_SIM = 0.75                                 # (only when clearly relevant; search_docs finds more)
 LEARN_FROM_CONVERSATION = True                      # after each exchange, store what Max learned (max/learning.py)
 
 # --- Backups (scripts/backup_memory.py; scripts/schedule_backup.sh runs it daily) -----------

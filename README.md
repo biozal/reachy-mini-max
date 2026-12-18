@@ -50,6 +50,7 @@ carry over to other setups.
 | `max/voice.py` | Kokoro text-to-speech plus the robot effects; voice presets. |
 | `max/body.py` | One 30 Hz motion stream for head and antennas: face/voice following, gestures, thinking beeps. |
 | `max/memory.py` | Long-term memory: SQLite + sqlite-vec database `data/max.db` (facts, people, face and voice prints). |
+| `knowledge/` | Max's persona, style examples, pop-culture packs and interview questions (see below). |
 | `max/learning.py` | After each exchange, decides what to add, update or delete in memory. |
 | `max/faces.py` | Camera reader, face detection and recognition (prints stored in `data/max.db`). |
 | `max/voices.py` | Voice recognition (prints stored in `data/max.db`). |
@@ -121,6 +122,47 @@ Twinkle Twinkle Little Star, Happy Birthday, and two originals, "Droid Fanfare" 
 Movie themes that are still under copyright aren't included; ask for one and Max plays his
 own fanfare instead.
 
+## Personality and teaching Max
+
+Max's character is a sarcastic little robot who idolizes Rocky from *Project Hail Mary* (and talks
+a bit like him: "Is good plan. Fist my bump."), plus R2-D2, BB-8 and Johnny 5, and who knows his
+robots, AIs, time travel, sci-fi, 70s–90s music and video games. Four pieces make that up, all
+in [`knowledge/`](knowledge/README.md):
+
+| Piece | What it does |
+|---|---|
+| `knowledge/persona.md` | His character and opinions, in the system prompt. Edit it, or put your own in `knowledge/local/persona.md` (git-ignored). |
+| `knowledge/style.jsonl` | Example exchanges in his voice. The 3 closest to what you say are shown to him each turn, so his tone fits the moment without repeating himself. |
+| `knowledge/packs/*.jsonl` | Pop-culture cards: robots, AI, time travel, sci-fi/action, games, music. Each has a summary, famous lines, Max's own take and the situations it fits; the closest ones (if close enough) are offered to him as material. |
+| Tone | A `[Tone: …]` note per message: full sarcasm for the owner (`SASS_OWNER`), a light touch for anyone else (`SASS_OTHERS`), one notch gentler when he can't tell who's talking. |
+
+**Teach Max about you** with the interview, a typed Q&A (questions in `knowledge/interview.json`).
+Each answer becomes facts in his memory, and he may ask a follow-up. Skip with Enter; quit any
+time and it resumes later.
+
+```sh
+.venv/bin/python scripts/interview.py                # you (the owner)
+.venv/bin/python scripts/interview.py --name Sam     # someone else in the house
+.venv/bin/python scripts/interview.py --section music
+```
+
+**Teach Max documentation** (your company's product docs, a repo's markdown, your notes). It's
+split into sections, stored privately in `knowledge/local/` and searchable by Max, who also gets a
+`search_docs` tool ("Max, how does Acme handle conflicts?"):
+
+```sh
+.venv/bin/python scripts/ingest_docs.py add acme-docs --llms-txt https://docs.acme.com/llms.txt \
+    --description "Acme product documentation"
+.venv/bin/python scripts/ingest_docs.py add acme-skills --git https://github.com/acme/skills.git \
+    --include "skills/**/*.md" --description "Acme's AI agent skills"
+.venv/bin/python scripts/ingest_docs.py add notes --dir ~/Notes --include "**/*.md"
+.venv/bin/python scripts/ingest_docs.py refresh     # pull fresh copies of everything
+```
+
+**Add your own knowledge**: write cards in the same format into `knowledge/local/` (private) or
+`knowledge/packs/` (shared), check them with `scripts/check_packs.py`, and run
+`scripts/init_memory.py` to load them (only new or changed cards are processed).
+
 ## Memory
 
 Everything Max learns lives in one file, `data/max.db` (git-ignored): a SQLite database with the
@@ -128,6 +170,7 @@ Everything Max learns lives in one file, `data/max.db` (git-ignored): a SQLite d
 
 | Table | Holds |
 |---|---|
+| `knowledge` + `knowledge_vectors` | Pop-culture cards and style examples from `knowledge/`, kept apart from personal facts. |
 | `facts` + `fact_vectors` | What Max knows, as sentences ("Sam's birthday is May 3rd."), with a 768-number embedding each for search. `source` says where a fact came from (`profile`, `hermes`, `learned`, `told`); `pinned` facts are always in his prompt. |
 | `people`, `face_prints`, `voice_prints` | Who he recognizes, as face and voice embeddings (never photos or recordings). |
 | `meta` | Schema version and the embedding model used. |
@@ -180,6 +223,9 @@ Settings live in `max/config.py`. The most useful ones:
 | `WAKE_WORDS`, `FOLLOW_UP_SECONDS` | Wake word variants and the follow-up window |
 | `HERMES_ENABLED`, `INTERNET_TOOLS` | Optional deep brain and online tools |
 | `EMBED_MODEL`, `MEMORY_TOP_K`, `MEMORY_MIN_SIM`, `LEARN_FROM_CONVERSATION` | Long-term memory |
+| `SASS_OWNER`, `SASS_OTHERS` | How sarcastic Max is with you and with everyone else |
+| `REFERENCES_TOP_K`, `REFERENCES_MIN_SIM`, `STYLE_TOP_K` | How many pop-culture cards and style examples he's shown |
+| `DOCS_TOP_K`, `DOCS_MIN_SIM` | Documentation sections added automatically when clearly relevant |
 | `BACKUP_DIR`, `BACKUP_KEEP` | Where backups go and how many to keep |
 | `REQUIRE_ROBOT_SPEAKER` | Refuse to play anything on the Mac's speakers |
 

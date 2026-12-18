@@ -93,7 +93,7 @@ HOME_ALIASES = {"home", "here", "my home", "my house", "my location", "current l
 FILLERS = {"get_weather": "Let me check the weather!", "web_search": "Ooh, let me look that up!",
            "read_webpage": "Reading that now.",
            "team_update": "Ooh, let me check on the team!",
-           "recall": "Let me search my memory banks!",
+           "recall": "Let me search my memory banks!", "search_docs": "Checking the docs!",
            "ask_hermes": "Hmm, let me think about that one.", "ask_codex": "Okay, asking Codex!"}
 
 
@@ -179,6 +179,40 @@ def recall(query: str) -> str:
     return json.dumps([h["text"] for h in hits]) if hits else "Nothing in memory about that."
 
 
+def _docs_tool() -> dict | None:
+    """The search_docs tool, described by the sources studied (None if there are none)."""
+    sources = doc_sources()
+    if not sources:
+        return None
+    what = "; ".join(s.get("description") or s["name"] for s in sources)
+    return {"type": "function", "function": {
+        "name": "search_docs",
+        "description": "Search the documentation you have studied: " + what + ". Use it for any "
+                       "question about these topics, before answering from memory, and explain the "
+                       "answer conversationally (no code read aloud unless asked).",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "What to look up, as a specific question or keywords"}},
+            "required": ["query"]}}}
+
+
+def doc_sources() -> list[dict]:
+    """Documentation sources Max has studied (knowledge/local/sources.json, from ingest_docs.py)."""
+    p = config.KNOWLEDGE_DIR / "local" / "sources.json"
+    try:
+        return json.loads(p.read_text()) if p.exists() else []
+    except Exception:
+        return []
+
+
+def search_docs(query: str) -> str:
+    """LLM tool: the documentation sections closest to query."""
+    from .memory import get_memory
+    mem = get_memory()
+    vec = mem.query_vector(query)
+    hits = mem.search_knowledge(vec, "doc", 5, 0.5) if vec is not None else []
+    return "\n\n".join(h["text"] for h in hits) if hits else "Nothing relevant in the documentation."
+
+
 def run_tool(name: str, args_json: str) -> str:
     """Run a tool call from the LLM; errors come back as text for the LLM to handle."""
     from .sports import team_update
@@ -187,7 +221,7 @@ def run_tool(name: str, args_json: str) -> str:
           "team_update": team_update, "set_reminder": reminders.set_reminder,
           "set_timer": reminders.set_timer, "list_reminders": reminders.list_reminders,
           "cancel_reminder": reminders.cancel_reminder,
-          "recall": recall}.get(name)
+          "recall": recall, "search_docs": search_docs}.get(name)
     if fn is None:
         return f"Unknown tool {name}"
     try:
@@ -196,3 +230,8 @@ def run_tool(name: str, args_json: str) -> str:
         return fn(**args)
     except Exception as e:
         return f"Tool error: {e}"
+
+
+_dt = _docs_tool()
+if _dt:
+    TOOLS.append(_dt)

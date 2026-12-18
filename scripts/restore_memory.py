@@ -49,6 +49,11 @@ def main() -> None:
     shutil.copy2(src / "max.db", db)
     if (src / "reminders.json").exists():
         shutil.copy2(src / "reminders.json", ROOT / "data" / "reminders.json")
+    if (src / "knowledge-local").exists():
+        dest = ROOT / "knowledge" / "local"
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(src / "knowledge-local", dest)
     if args.with_profile and (src / "profile.py").exists():
         shutil.copy2(src / "profile.py", ROOT / "max" / "profile.py")
     print(f"✓ restored from {src}")

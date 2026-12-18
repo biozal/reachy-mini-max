@@ -35,6 +35,24 @@ def clean_for_speech(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Rocky's question marker at the end of a sentence ("You eat lunch, question?"), and the start of
+# a sentence that really is a question (to keep its question mark if the marker is removed).
+_ROCKY_Q = re.compile(r",?\s+question\s*([.?!])\s*$", re.I)
+_ASKING = re.compile(r"\s*(do|does|did|are|is|was|were|can|could|will|would|should|have|has|want|"
+                     r"what|who|where|when|why|how|which|you)\b", re.I)
+
+
+def persona() -> str:
+    """Max's character from knowledge/local/persona.md (if present) or knowledge/persona.md:
+    the part after the '---' line, with {OWNER} filled in."""
+    for p in (config.KNOWLEDGE_DIR / "local" / "persona.md", config.KNOWLEDGE_DIR / "persona.md"):
+        if p.exists():
+            text = p.read_text()
+            text = text.split("\n---\n", 1)[1] if "\n---\n" in text else text
+            return text.strip().replace("{OWNER}", config.OWNER) + "\n"
+    return ""
+
+
 class Brain:
     """Max's fast brain: chat with the local LLM, tool calls, hand-off to Hermes/Codex, short-term history."""
     def __init__(self):
@@ -74,20 +92,58 @@ class Brain:
             facts = [ln.strip().lstrip("- ") for ln in config.ABOUT_OWNER.splitlines() if ln.strip()]
         mem = "\n".join(f"- {f}" for f in facts)
         mem = f"\n\nWhat you know about {config.OWNER} and the household (long-term memory):\n{mem}" if mem else ""
-        return f"{config.PERSONALITY}{mem}\n\n{summary()}"
+        return f"{config.PERSONALITY}\n{persona()}{mem}\n\n{summary()}"
 
     def _recall_note(self, user_text: str) -> str:
-        """[Memory: ...] note with the stored facts most related to this message ('' if none)."""
+        """Notes for this message from the memory database: related facts ([Memory: ...]),
+        pop-culture cards to riff on ([Pop culture: ...]) and example replies in Max's voice
+        ([Style examples: ...]). One query embedding serves all three searches."""
         try:
             from .memory import get_memory
-            hits = get_memory().search(user_text)
+            mem = get_memory()
+            # Without his own name: "Good morning Max" shouldn't pull up Mad Max and Max Headroom.
+            query = re.sub(r"\b(hey|hi|ok|okay)?\s*max\b[,.!?]*", " ", user_text, flags=re.I).strip() or user_text
+            vec = mem.query_vector(query)
+            if vec is None:
+                return ""
+            facts = mem.search(user_text, vec=vec)
+            cards = mem.search_knowledge(vec, "card", config.REFERENCES_TOP_K, config.REFERENCES_MIN_SIM)
+            style = mem.search_knowledge(vec, "style", config.STYLE_TOP_K, config.STYLE_MIN_SIM)
+            docs = mem.search_knowledge(vec, "doc", config.DOCS_TOP_K, config.DOCS_MIN_SIM)
         except Exception as e:
             print(f"[memory] search failed: {e}", flush=True)
             return ""
-        if hits:
-            print(f"   🧠 recalled: {'; '.join(h['text'][:50] for h in hits)}", flush=True)
-            return "[Memory: things you were told before that may be relevant: " + " | ".join(h["text"] for h in hits) + "]\n"
-        return ""
+        notes = ""
+        if facts:
+            print(f"   🧠 recalled: {'; '.join(h['text'][:50] for h in facts)}", flush=True)
+            notes += "[Memory: things you were told before that may be relevant: " + " | ".join(h["text"] for h in facts) + "]\n"
+        if cards:
+            print(f"   🎬 references: {', '.join(c['title'] for c in cards)}", flush=True)
+            notes += "[Pop culture you could riff on, only if it fits naturally: " + " | ".join(c["text"] for c in cards) + "]\n"
+        if docs:
+            print(f"   📚 docs: {', '.join(d['title'][:40] for d in docs)}", flush=True)
+            notes += ("[Docs: sections from documentation you studied that may answer this; use search_docs "
+                      "for more: " + " | ".join(d["text"] for d in docs) + "]\n")
+        if style:
+            notes += "[Style examples: " + " | ".join(s["text"] for s in style) + "]\n"
+        return notes
+
+    @staticmethod
+    def _tone_note(seen: str) -> str:
+        """[Tone: ...] note: full sarcasm for the owner, a light touch for anyone else."""
+        owner = config.OWNER
+        level = {"full": "full sarcasm and wit", "medium": "sarcastic, one notch gentler than full",
+                 "light": "only a light, friendly touch of teasing",
+                 "none": "no sarcasm, just warm and helpful"}
+        if f"sounds like {owner}." in seen or f"person in front of you is {owner}." in seen:
+            return f"[Tone: this is {owner}: {level[config.SASS_OWNER]}.]\n"
+        # Someone else positively recognised, or an unknown face at the camera. (An unknown
+        # voice alone doesn't count: voice ID misses the owner too often.)
+        import re
+        names = re.findall(r"(?:sounds like|person in front of you is) ([^.\]]+)", seen)
+        if any(n != owner and "don't recognise" not in n for n in names) or "someone you don't recognise" in seen:
+            return f"[Tone: this may not be {owner}: {level[config.SASS_OTHERS]}.]\n"
+        return f"[Tone: probably {owner}, not confirmed: {level['medium' if config.SASS_OWNER == 'full' else config.SASS_OWNER]}.]\n"
 
     def _deep(self, agent: str, request: str, user_text: str) -> Iterator[str]:
         """Let Hermes (or Codex) answer, speaking its reply sentence by sentence."""
@@ -120,6 +176,20 @@ class Brain:
                          {"role": "assistant", "content": " ".join(spoken)}]
 
     def reply(self, user_text: str, name_heard: bool = True, seen: str = "") -> Iterator[str]:
+        """Yield Max's answer one speakable sentence at a time (see _reply), keeping Rocky's
+        "..., question?" habit to at most one per answer."""
+        used = False
+        for sentence in self._reply(user_text, name_heard, seen):
+            m = _ROCKY_Q.search(sentence)
+            if m:
+                if used or m.group(1) != "?" or not _ASKING.match(sentence):
+                    asking = _ASKING.match(sentence)
+                    sentence = sentence[:m.start()] + ("?" if asking else ".")
+                else:
+                    used = True
+            yield sentence
+
+    def _reply(self, user_text: str, name_heard: bool = True, seen: str = "") -> Iterator[str]:
         """Yield Max's answer one speakable sentence at a time (looking things up if needed).
 
         If name_heard is False (a follow-up without "Max"), Max may decide it wasn't meant for him
@@ -143,7 +213,7 @@ class Brain:
                       "talk, TV, someone talking to another person), reply with only the word SILENT. "
                       "If it continues your conversation, answer normally.]\n" + user_text)
         now = datetime.now().strftime("%A, %B %-d, %Y at %-I:%M %p")
-        recalled = self._recall_note(user_text)
+        recalled = self._recall_note(user_text) + self._tone_note(seen)
         messages.append({"role": "user", "content": f"[Now: {now}]\n{seen + chr(10) if seen else ''}{recalled}{prompt}"})
         spoken: list[str] = []
 

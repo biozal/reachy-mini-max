@@ -23,3 +23,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Private knowledge additions (your own persona, packs, style examples)
+knowledge/local/

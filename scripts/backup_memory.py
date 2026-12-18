@@ -1,4 +1,5 @@
-"""Back up everything Max has learned: data/max.db (facts, face & voice prints), reminders, profile.
+"""Back up everything Max has learned: data/max.db (facts, knowledge, face & voice prints), reminders,
+profile and knowledge/local/ (private persona, packs and ingested docs).
 
     .venv/bin/python scripts/backup_memory.py          # make a backup now
     .venv/bin/python scripts/backup_memory.py --list   # list backups
@@ -70,6 +71,9 @@ def make_backup() -> Path:
     for f in EXTRA_FILES:
         if f.exists():
             shutil.copy2(f, tmp / f.name)
+    local = ROOT / "knowledge" / "local"          # private persona, packs and ingested docs
+    if local.exists():
+        shutil.copytree(local, tmp / "knowledge-local")
     tmp.rename(dest)   # only complete, verified backups get the final name
     print(f"✓ {time.strftime('%Y-%m-%d %H:%M:%S')} backed up {facts} facts and {prints} face/voice prints to {dest}")
     return dest
