@@ -51,6 +51,19 @@ def make_backup() -> Path:
     try:
         s.backup(d)
         d.execute("PRAGMA journal_mode=DELETE")
+        # Knowledge (packs, style, docs) is rebuilt from its files, so it's left out: this keeps
+        # each backup a few MB instead of tens. Needs sqlite-vec to touch the vector table.
+        import sqlite_vec
+        d.enable_load_extension(True)
+        sqlite_vec.load(d)
+        with d:                                    # Max recreates these tables when he opens it
+            for t in ("knowledge_vectors", "knowledge_fts"):
+                d.execute(f"DROP TABLE IF EXISTS {t}")
+            for t in ("knowledge_fts_ins", "knowledge_fts_del", "knowledge_fts_upd"):
+                d.execute(f"DROP TRIGGER IF EXISTS {t}")
+            d.execute("DELETE FROM knowledge")
+            d.execute("DELETE FROM meta WHERE key = 'fts_built'")
+        d.execute("VACUUM")
     finally:
         d.close()
         s.close()
@@ -71,9 +84,9 @@ def make_backup() -> Path:
     for f in EXTRA_FILES:
         if f.exists():
             shutil.copy2(f, tmp / f.name)
-    local = ROOT / "knowledge" / "local"          # private persona, packs and ingested docs
+    local = Path(config.KNOWLEDGE_DIR) / "local"  # private persona, packs and ingested docs
     if local.exists():
-        shutil.copytree(local, tmp / "knowledge-local")
+        shutil.make_archive(str(tmp / "knowledge-local"), "gztar", local)
     tmp.rename(dest)   # only complete, verified backups get the final name
     print(f"✓ {time.strftime('%Y-%m-%d %H:%M:%S')} backed up {facts} facts and {prints} face/voice prints to {dest}")
     return dest

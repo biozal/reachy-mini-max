@@ -109,7 +109,9 @@ class Brain:
             facts = mem.search(user_text, vec=vec)
             cards = mem.search_knowledge(vec, "card", config.REFERENCES_TOP_K, config.REFERENCES_MIN_SIM)
             style = mem.search_knowledge(vec, "style", config.STYLE_TOP_K, config.STYLE_MIN_SIM)
-            docs = mem.search_knowledge(vec, "doc", config.DOCS_TOP_K, config.DOCS_MIN_SIM)
+            docs = mem.search_knowledge(vec, "doc", config.DOCS_TOP_K, config.DOCS_MIN_SIM, query=query)
+            talks = mem.search_conversations(query, k=3, min_sim=config.CONVERSATION_MIN_SIM, vec=vec) \
+                if config.LOG_CONVERSATIONS else []
         except Exception as e:
             print(f"[memory] search failed: {e}", flush=True)
             return ""
@@ -120,6 +122,9 @@ class Brain:
         if cards:
             print(f"   🎬 references: {', '.join(c['title'] for c in cards)}", flush=True)
             notes += "[Pop culture you could riff on, only if it fits naturally: " + " | ".join(c["text"] for c in cards) + "]\n"
+        if talks:
+            print(f"   💬 earlier: {len(talks)} related exchange(s)", flush=True)
+            notes += "[Earlier conversations that may be relevant: " + " | ".join(talks) + "]\n"
         if docs:
             print(f"   📚 docs: {', '.join(d['title'][:40] for d in docs)}", flush=True)
             notes += ("[Docs: sections from documentation you studied that may answer this; use search_docs "

@@ -49,14 +49,20 @@ def main() -> None:
     shutil.copy2(src / "max.db", db)
     if (src / "reminders.json").exists():
         shutil.copy2(src / "reminders.json", ROOT / "data" / "reminders.json")
-    if (src / "knowledge-local").exists():
-        dest = ROOT / "knowledge" / "local"
+    dest = Path(config.KNOWLEDGE_DIR) / "local"
+    archive = src / "knowledge-local.tar.gz"
+    if archive.exists() or (src / "knowledge-local").exists():
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(src / "knowledge-local", dest)
+        if archive.exists():
+            shutil.unpack_archive(archive, dest, filter="data")   # refuses odd paths and links
+        else:                                       # older backups: a plain folder
+            shutil.copytree(src / "knowledge-local", dest)
     if args.with_profile and (src / "profile.py").exists():
         shutil.copy2(src / "profile.py", ROOT / "max" / "profile.py")
     print(f"✓ restored from {src}")
+    print("  Knowledge (packs, style, docs) isn't in backups: it's rebuilt from knowledge/ when Max")
+    print("  starts, or now with scripts/init_memory.py (LM Studio must be running; a few minutes).")
 
 
 if __name__ == "__main__":

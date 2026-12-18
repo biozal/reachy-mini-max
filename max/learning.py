@@ -87,6 +87,11 @@ def speaker_from(seen: str) -> str:
     return f"{config.OWNER} (probably; not confirmed by camera or voice)"
 
 
+def _confirmed(seen: str) -> bool:
+    """Did the camera or voice note actually name the speaker?"""
+    return bool(re.search(r"\[Voice: the speaker sounds like |\[Camera: the person in front of you is (?!someone)", seen or ""))
+
+
 def learn(user_text: str, max_reply: str, seen: str = "") -> dict | None:
     """Update memory from one exchange. Returns the operations applied (or None if skipped)."""
     if len(user_text.split()) < 3:
@@ -121,10 +126,16 @@ def learn(user_text: str, max_reply: str, seen: str = "") -> dict | None:
 
 def learn_async(user_text: str, max_reply: str, seen: str = "") -> None:
     """learn() in the background; errors are logged, never raised."""
-    if not getattr(config, "LEARN_FROM_CONVERSATION", True):
-        return
-
     def run():
+        if getattr(config, "LOG_CONVERSATIONS", True):
+            try:
+                from .memory import get_memory
+                get_memory().log_exchange(speaker_from(seen).split(" (")[0] if _confirmed(seen) else "",
+                                          user_text, max_reply)
+            except Exception as e:
+                print(f"   [conversation log] {e}", flush=True)
+        if not getattr(config, "LEARN_FROM_CONVERSATION", True):
+            return
         try:
             learn(user_text, max_reply, seen)
         except Exception as e:

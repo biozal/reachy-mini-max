@@ -76,11 +76,19 @@ TOOLS = [
             "required": ["request"]}}},
     {"type": "function", "function": {
         "name": "recall",
-        "description": "Search your long-term memory for what you've been told about something. Use it when "
-                       "asked about past conversations or personal details that aren't in your notes.",
+        "description": "Search your long-term memory (facts you were told, and past conversations) for "
+                       "something. Use it when asked what you remember, what someone said or what you talked "
+                       "about, or for personal details that aren't in your notes.",
         "parameters": {"type": "object", "properties": {
-            "query": {"type": "string", "description": "What to look for, e.g. 'Sam birthday'"}},
+            "query": {"type": "string", "description": "What to look for, e.g. 'Sam birthday' or 'the movie we discussed'"}},
             "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "conversation_log",
+        "description": "What was said on a given day (your conversation log). Use it for 'what did we talk "
+                       "about yesterday / this morning / on Monday'. Work out the date from the current date.",
+        "parameters": {"type": "object", "properties": {
+            "date": {"type": "string", "description": "The day, YYYY-MM-DD"}},
+            "required": ["date"]}}},
     {"type": "function", "function": {
         "name": "read_webpage",
         "description": "Read the main text of a web page, e.g. a search result, when the snippet isn't enough.",
@@ -93,7 +101,7 @@ HOME_ALIASES = {"home", "here", "my home", "my house", "my location", "current l
 FILLERS = {"get_weather": "Let me check the weather!", "web_search": "Ooh, let me look that up!",
            "read_webpage": "Reading that now.",
            "team_update": "Ooh, let me check on the team!",
-           "recall": "Let me search my memory banks!", "search_docs": "Checking the docs!",
+           "recall": "Let me search my memory banks!", "conversation_log": "Checking my logs!", "search_docs": "Checking the docs!",
            "ask_hermes": "Hmm, let me think about that one.", "ask_codex": "Okay, asking Codex!"}
 
 
@@ -173,10 +181,30 @@ def read_webpage(url: str) -> str:
 
 
 def recall(query: str) -> str:
-    """LLM tool: search Max's long-term memory."""
+    """LLM tool: search Max's long-term memory: facts, then past conversations."""
     from .memory import get_memory
-    hits = get_memory().search(query, k=8, min_sim=0.45, include_pinned=True)
-    return json.dumps([h["text"] for h in hits]) if hits else "Nothing in memory about that."
+    mem = get_memory()
+    vec = mem.query_vector(query)
+    facts = mem.search(query, k=8, min_sim=0.45, include_pinned=True, vec=vec)
+    talks = mem.search_conversations(query, k=5, vec=vec) if vec is not None else []
+    out = {}
+    if facts:
+        out["facts"] = [h["text"] for h in facts]
+    if talks:
+        out["past conversations"] = talks
+    return json.dumps(out) if out else "Nothing in memory about that."
+
+
+def conversation_log(date: str) -> str:
+    """LLM tool: the exchanges on one day (YYYY-MM-DD)."""
+    from datetime import datetime, timedelta
+    from .memory import get_memory
+    try:
+        day = datetime.strptime(date.strip()[:10], "%Y-%m-%d")
+    except ValueError:
+        return "Give the date as YYYY-MM-DD."
+    rows = get_memory().conversations_between(day.timestamp(), (day + timedelta(days=1)).timestamp())
+    return "\n".join(rows) if rows else f"No conversations logged on {date}."
 
 
 def _docs_tool() -> dict | None:
@@ -209,7 +237,7 @@ def search_docs(query: str) -> str:
     from .memory import get_memory
     mem = get_memory()
     vec = mem.query_vector(query)
-    hits = mem.search_knowledge(vec, "doc", 5, 0.5) if vec is not None else []
+    hits = mem.search_knowledge(vec, "doc", 5, 0.5, query=query) if vec is not None else []
     return "\n\n".join(h["text"] for h in hits) if hits else "Nothing relevant in the documentation."
 
 
@@ -221,7 +249,7 @@ def run_tool(name: str, args_json: str) -> str:
           "team_update": team_update, "set_reminder": reminders.set_reminder,
           "set_timer": reminders.set_timer, "list_reminders": reminders.list_reminders,
           "cancel_reminder": reminders.cancel_reminder,
-          "recall": recall, "search_docs": search_docs}.get(name)
+          "recall": recall, "conversation_log": conversation_log, "search_docs": search_docs}.get(name)
     if fn is None:
         return f"Unknown tool {name}"
     try:

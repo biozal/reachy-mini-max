@@ -10,6 +10,9 @@ data/max.db (git-ignored) holds:
   knowledge     reference cards and style examples loaded from knowledge/ (pop culture, how Max
                 talks), with their own vector index knowledge_vectors; kept apart from personal
                 facts so they never crowd them out
+  conversations what was said (who, when, their words, Max's reply), with a vector index
+                conversation_vectors, so Max can recall past conversations; kept
+                CONVERSATION_DAYS days (config.LOG_CONVERSATIONS turns it off)
   meta          schema version and which embedding model built the index
 
 Text embeddings come from a local embedding model served by LM Studio (nomic-embed-text by
@@ -21,6 +24,7 @@ scripts/backup_memory.py.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
@@ -31,7 +35,7 @@ import numpy as np
 
 from . import config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DUPLICATE_SIM = 0.95   # a new fact this similar to an old one replaces it (newer info wins).
                        # Measured with nomic-embed: favourite colour blue->green 0.97, May 3rd->4th 0.995,
                        # but "likes pepperoni pizza" vs "likes mushroom pizza" (both true) 0.91.
@@ -87,6 +91,32 @@ class Memory:
                     kind text partition key,              -- search each kind on its own
                     embedding float[{config.EMBED_DIM}] distance_metric=cosine
                 );
+                -- Full-text index over knowledge, for exact words (API names like ObserverDiffer or
+                -- PN_COUNTER) that vector search alone tends to miss. Kept in sync by triggers.
+                CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+                    title, text, content='knowledge', content_rowid='id', tokenize="unicode61 tokenchars '_'"
+                );
+                CREATE TRIGGER IF NOT EXISTS knowledge_fts_ins AFTER INSERT ON knowledge BEGIN
+                    INSERT INTO knowledge_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS knowledge_fts_del AFTER DELETE ON knowledge BEGIN
+                    INSERT INTO knowledge_fts(knowledge_fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS knowledge_fts_upd AFTER UPDATE ON knowledge BEGIN
+                    INSERT INTO knowledge_fts(knowledge_fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text);
+                    INSERT INTO knowledge_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+                END;
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id      INTEGER PRIMARY KEY,
+                    ts      REAL NOT NULL,
+                    speaker TEXT NOT NULL,                -- who Max thought it was ('' if unknown)
+                    said    TEXT NOT NULL,
+                    reply   TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS conversations_ts ON conversations(ts);
+                CREATE VIRTUAL TABLE IF NOT EXISTS conversation_vectors USING vec0(
+                    embedding float[{config.EMBED_DIM}] distance_metric=cosine
+                );
                 CREATE TABLE IF NOT EXISTS people (
                     id      INTEGER PRIMARY KEY,
                     name    TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -106,6 +136,9 @@ class Memory:
                 );
             """)
             self.db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+            if not self.db.execute("SELECT 1 FROM meta WHERE key = 'fts_built'").fetchone():
+                self.db.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES ('rebuild')")   # index existing rows
+                self.db.execute("INSERT INTO meta VALUES ('fts_built', '1')")
             self.db.execute("INSERT OR IGNORE INTO meta VALUES ('embed_model', ?)", (config.EMBED_MODEL,))
 
     # --- embeddings ----------------------------------------------------------------------
@@ -228,6 +261,7 @@ class Memory:
                     "cards": q("SELECT count(*) FROM knowledge WHERE kind='card'"),
                     "style": q("SELECT count(*) FROM knowledge WHERE kind='style'"),
                     "docs": q("SELECT count(*) FROM knowledge WHERE kind='doc'"),
+                    "conversations": q("SELECT count(*) FROM conversations"),
                     "people": q("SELECT count(*) FROM people"), "face_prints": q("SELECT count(*) FROM face_prints"),
                     "voice_prints": q("SELECT count(*) FROM voice_prints")}
 
@@ -248,6 +282,53 @@ class Memory:
                                 [(fid, v.tobytes()) for (fid, _), v in zip(rows, vecs)])
             self.db.execute("INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (config.EMBED_MODEL,))
         return len(rows)
+
+    # --- conversation log ------------------------------------------------------------------
+    def log_exchange(self, speaker: str, said: str, reply: str, ts: float | None = None) -> int:
+        """Record one exchange (and its embedding, for search by meaning)."""
+        ts = ts or time.time()
+        vec = self.embed([f"{speaker or 'Someone'} said: {said}\nMax replied: {reply}"])
+        with self._lock, self.db:
+            cid = self.db.execute("INSERT INTO conversations (ts, speaker, said, reply) VALUES (?,?,?,?)",
+                                  (ts, speaker, said, reply)).lastrowid
+            if vec is not None:
+                self.db.execute("INSERT INTO conversation_vectors (rowid, embedding) VALUES (?, ?)", (cid, vec[0].tobytes()))
+        return cid
+
+    @staticmethod
+    def _fmt_exchange(ts: float, speaker: str, said: str, reply: str) -> str:
+        when = time.strftime("%a %b %-d, %-I:%M %p", time.localtime(ts))
+        return f"{when}: {speaker or 'someone'} said \"{said}\"; you replied \"{reply}\""
+
+    def search_conversations(self, query: str, k: int = 5, min_sim: float = 0.55,
+                             vec: np.ndarray | None = None) -> list[str]:
+        """Past exchanges most related to query, as dated one-liners, oldest first."""
+        vec = self.query_vector(query) if vec is None else vec
+        if vec is None:
+            return []
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT rowid, distance FROM conversation_vectors WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                (vec.astype(np.float32).tobytes(), k)).fetchall()
+            hits = [self.db.execute("SELECT ts, speaker, said, reply FROM conversations WHERE id = ?", (cid,)).fetchone()
+                    for cid, dist in rows if 1 - dist >= min_sim]
+        return [self._fmt_exchange(*h) for h in sorted(h for h in hits if h)]
+
+    def conversations_between(self, start: float, end: float, limit: int = 40) -> list[str]:
+        """Exchanges in a time range (e.g. one day), as dated one-liners."""
+        with self._lock:
+            rows = self.db.execute("SELECT ts, speaker, said, reply FROM conversations WHERE ts >= ? AND ts < ? "
+                                   "ORDER BY ts LIMIT ?", (start, end, limit)).fetchall()
+        return [self._fmt_exchange(*r) for r in rows]
+
+    def prune_conversations(self, days: int) -> int:
+        """Delete exchanges older than days; returns how many."""
+        cutoff = time.time() - days * 86400
+        with self._lock, self.db:
+            ids = [i for (i,) in self.db.execute("SELECT id FROM conversations WHERE ts < ?", (cutoff,))]
+            self.db.executemany("DELETE FROM conversation_vectors WHERE rowid = ?", [(i,) for i in ids])
+            self.db.execute("DELETE FROM conversations WHERE ts < ?", (cutoff,))
+        return len(ids)
 
     # --- knowledge (packs and style examples from knowledge/) -----------------------------
     def load_knowledge_file(self, path: Path, kind: str) -> dict:
@@ -344,25 +425,57 @@ class Memory:
             out[f"{p} (file gone)"] = {"removed": len(ids)}
         return out
 
-    def search_knowledge(self, vec: np.ndarray, kind: str, k: int, min_sim: float) -> list[dict]:
-        """Closest knowledge entries of one kind ('card', 'style' or 'doc') to a query vector."""
+    def search_knowledge(self, vec: np.ndarray, kind: str, k: int, min_sim: float,
+                         query: str | None = None) -> list[dict]:
+        """Closest knowledge entries of one kind ('card', 'style' or 'doc') to a query vector.
+
+        With query (hybrid search), full-text matches are fused in by reciprocal rank, and an
+        entry that contains an exact identifier from the query (ObserverDiffer, PN_COUNTER, ADVISE)
+        is kept even if its vector similarity is below min_sim."""
         with self._lock:
             rows = self.db.execute(
                 "SELECT rowid, distance FROM knowledge_vectors WHERE embedding MATCH ? AND k = ? AND kind = ? "
-                "ORDER BY distance", (vec.astype(np.float32).tobytes(), k * 4, kind)).fetchall()
+                "ORDER BY distance", (vec.astype(np.float32).tobytes(), max(k * 4, 30 if query else 0), kind)).fetchall()
+            sims = {kid: 1 - dist for kid, dist in rows}
+            order = [kid for kid, _ in rows]
+            idents: list[str] = []
+            if query:
+                words = [w for w in re.findall(r"[A-Za-z0-9_]{2,}", query) if w.lower() not in _STOPWORDS]
+                idents = [w for w in words if _IDENT.search(w)]
+                if words:
+                    fts = self.db.execute(
+                        "SELECT k.id FROM knowledge_fts f JOIN knowledge k ON k.id = f.rowid "
+                        "WHERE knowledge_fts MATCH ? AND k.kind = ? ORDER BY bm25(knowledge_fts) LIMIT 30",
+                        (" OR ".join(f'"{w}"' for w in words), kind)).fetchall()
+                    fts_ids = [r[0] for r in fts]
+                    score: dict[int, float] = {}
+                    for rank_list in (order, fts_ids):            # reciprocal rank fusion
+                        for rank, kid in enumerate(rank_list):
+                            score[kid] = score.get(kid, 0) + 1 / (60 + rank)
+                    order = sorted(score, key=score.get, reverse=True)
+                    for kid in fts_ids:
+                        if kid not in sims:
+                            emb = self.db.execute("SELECT embedding FROM knowledge_vectors WHERE rowid = ?", (kid,)).fetchone()
+                            sims[kid] = float(np.frombuffer(emb[0], dtype=np.float32) @ vec) if emb else 0.0
             out, bodies = [], set()
-            for kid, dist in rows:
+            for kid in order:
                 r = self.db.execute("SELECT title, text, pack FROM knowledge WHERE id = ?", (kid,)).fetchone()
-                if not r or 1 - dist < min_sim:
+                if not r:
+                    continue
+                exact = any(re.search(rf"(?<![A-Za-z0-9_]){re.escape(w)}(?![A-Za-z0-9_])", r[1], re.I) for w in idents)
+                dist = 1 - sims.get(kid, 0.0)
+                if 1 - dist < min_sim and not exact:
                     continue
                 body = r[1].split("): ", 1)[-1][:300]    # docs repeat sections (e.g. release notes per SDK)
                 if body in bodies:
                     continue
                 bodies.add(body)
-                out.append({"title": r[0], "text": r[1], "pack": r[2], "sim": round(1 - dist, 3)})
-                if len(out) == k:
+                out.append({"title": r[0], "text": r[1], "pack": r[2], "sim": round(1 - dist, 3), "exact": exact})
+                if len(out) == k * 3:
                     break
-        return out
+        if idents:                       # sections naming the exact identifier first (stable sort)
+            out.sort(key=lambda h: not h["exact"])
+        return out[:k]
 
     # --- imports -------------------------------------------------------------------------
     def sync_profile(self) -> int:
@@ -439,6 +552,14 @@ def card_embed_text(c: dict) -> str:
     return ". ".join(filter(None, [
         c["title"], ", ".join(c.get("themes", [])), "; ".join(c.get("use_when", [])),
         c.get("about", ""), " ".join(c.get("quotes", [])), ", ".join(c.get("characters", []))]))
+
+
+# Words that carry no meaning for full-text search, and what makes a word look like an
+# identifier (camelCase, snake_case, ALLCAPS, digits): those are matched exactly.
+_STOPWORDS = set("""a an and are as at be but by can do does for from how i if in is it its me my of on
+or so that the this to was what when where which who why will with you your max hey please tell about
+use using there their them they we our us should would could just like get""".split())
+_IDENT = re.compile(r"[a-z][A-Z]|_|^[A-Z]{3,}$|\d")
 
 
 _memory: Memory | None = None

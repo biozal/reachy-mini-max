@@ -3,6 +3,7 @@
 Personal details (your name, family, home town, teams) live in max/profile.py, which is
 git-ignored; see max/profile_example.py. Everything in this file is safe to share.
 """
+import os
 from pathlib import Path
 
 try:
@@ -53,7 +54,8 @@ current date and time below.
 (names, birthdays, preferences, plans, where things are) and anything they ask you to remember \
 or forget are stored automatically. So when asked to remember or forget something, just confirm \
 it warmly. Relevant memories are added to each message in a [Memory: ...] note; use recall to \
-search for more. Memories about {OWNER}'s household are private: only share them when {OWNER} is there.
+search for more, and conversation_log for what was said on a given day. Never claim something \
+wasn't said or didn't happen without checking recall first. Memories about {OWNER}'s household are private: only share them when {OWNER} is there.
 - You have a deeper, smarter brain called Hermes (ask_hermes) for planning, research, careful \
 reasoning or anything hard. If {OWNER} says "Codex", the request goes to OpenAI Codex instead.
 - Your head automatically follows the face of whoever is in front of you, and when you can't \
@@ -94,7 +96,7 @@ HERMES_MEMORY_DIR = "~/.hermes/memories"
 HERMES_TIMEOUT_S = 300
 
 # --- Long-term memory (data/max.db: facts + vector index, face & voice prints) -----------
-MEMORY_DB = ROOT / "data" / "max.db"
+MEMORY_DB = Path(os.environ.get("MAX_MEMORY_DB") or ROOT / "data" / "max.db")   # env var overrides
 EMBED_BASE_URL = LLM_BASE_URL                       # LM Studio also serves the embedding model
 EMBED_MODEL = "text-embedding-nomic-embed-text-v1.5"
 EMBED_DIM = 768                                     # must match EMBED_MODEL (rebuild if you change it)
@@ -110,6 +112,9 @@ STYLE_TOP_K = 3                                     # example exchanges shown pe
 STYLE_MIN_SIM = 0.6
 DOCS_TOP_K = 2                                      # documentation sections added per message
 DOCS_MIN_SIM = 0.75                                 # (only when clearly relevant; search_docs finds more)
+LOG_CONVERSATIONS = True                            # keep a searchable log of what was said (local only)
+CONVERSATION_DAYS = 90                              # ...for this many days
+CONVERSATION_MIN_SIM = 0.6                          # past exchanges this related are added to a message
 LEARN_FROM_CONVERSATION = True                      # after each exchange, store what Max learned (max/learning.py)
 
 # --- Backups (scripts/backup_memory.py; scripts/schedule_backup.sh runs it daily) -----------

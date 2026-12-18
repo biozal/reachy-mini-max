@@ -170,8 +170,9 @@ Everything Max learns lives in one file, `data/max.db` (git-ignored): a SQLite d
 
 | Table | Holds |
 |---|---|
-| `knowledge` + `knowledge_vectors` | Pop-culture cards and style examples from `knowledge/`, kept apart from personal facts. |
+| `knowledge` + `knowledge_vectors` + `knowledge_fts` | Pop-culture cards, style examples and ingested docs from `knowledge/`, kept apart from personal facts. Searched by meaning (vectors, one partition per kind) and by exact words (SQLite FTS5), so API names like `PN_COUNTER` are found too. |
 | `facts` + `fact_vectors` | What Max knows, as sentences ("Sam's birthday is May 3rd."), with a 768-number embedding each for search. `source` says where a fact came from (`profile`, `hermes`, `learned`, `told`); `pinned` facts are always in his prompt. |
+| `conversations` + `conversation_vectors` | A log of what was said (who, when, words, Max's reply), searchable by meaning or by day, kept `CONVERSATION_DAYS` (90) days. Turn it off with `LOG_CONVERSATIONS = False`. |
 | `people`, `face_prints`, `voice_prints` | Who he recognizes, as face and voice embeddings (never photos or recordings). |
 | `meta` | Schema version and the embedding model used. |
 
@@ -183,8 +184,22 @@ The log shows `🧠 + / ~ / -` lines when memory changes. Turn it off with `LEAR
 
 **How he remembers.** Before each answer, the facts closest to your question (cosine similarity
 over `MEMORY_MIN_SIM`, at most `MEMORY_TOP_K`) are added in a `[Memory: …]` note, and he can
-search more with his `recall` tool. Embeddings come from the local embedding model in LM
-Studio, so nothing leaves the Mac.
+search more with his `recall` tool. Past exchanges that are clearly related come along as
+`[Earlier conversations: …]`, and `conversation_log` answers "what did we talk about yesterday?".
+Embeddings come from the local embedding model in LM Studio, so nothing leaves the Mac.
+
+**Seeing and fixing what he knows** (safe while he's running):
+
+```sh
+.venv/bin/python scripts/manage_memory.py stats
+.venv/bin/python scripts/manage_memory.py facts --source learned   # what he picked up on his own
+.venv/bin/python scripts/manage_memory.py search "Sam birthday"
+.venv/bin/python scripts/manage_memory.py edit 12 "Sam's birthday is May 4th."
+.venv/bin/python scripts/manage_memory.py delete 12
+.venv/bin/python scripts/manage_memory.py pin 12                   # always in his prompt
+.venv/bin/python scripts/manage_memory.py log --days 1             # today's conversations
+.venv/bin/python scripts/manage_memory.py forget-log --all         # erase the conversation log
+```
 
 **Building the database** (setup.sh does this; safe to run any time):
 
@@ -196,8 +211,11 @@ Studio, so nothing leaves the Mac.
 ```
 
 **Backups.** Safe while Max is running (SQLite online backup plus an integrity check). Each
-backup is a folder with `max.db`, `reminders.json` and `profile.py`; the newest `BACKUP_KEEP`
-(30) are kept.
+backup is a folder with what Max *learned* (`max.db`: facts, conversations, people, face and
+voice prints), `reminders.json`, `profile.py` and a compressed copy of `knowledge/local/`; the
+newest `BACKUP_KEEP` (30) are kept. Knowledge is left out of `max.db` because it's rebuilt from
+its files (Max does it at startup), which keeps a backup around 5 MB. A restore therefore
+re-embeds the knowledge once, which takes a few minutes with LM Studio running.
 
 ```sh
 .venv/bin/python scripts/backup_memory.py          # back up now (to data/backups/)
@@ -206,6 +224,7 @@ MAX_BACKUP_DIR=/Volumes/Backup/max ./scripts/schedule_backup.sh   # back up to a
 .venv/bin/python scripts/restore_memory.py latest  # restore (stop Max first; the old db is kept)
 ```
 
+The database location can be changed with the `MAX_MEMORY_DB` environment variable.
 `data/backups/` is inside `data/`, so it isn't in git. For protection against a disk failure, point
 `MAX_BACKUP_DIR` at another drive or a synced folder.
 
@@ -223,6 +242,7 @@ Settings live in `max/config.py`. The most useful ones:
 | `WAKE_WORDS`, `FOLLOW_UP_SECONDS` | Wake word variants and the follow-up window |
 | `HERMES_ENABLED`, `INTERNET_TOOLS` | Optional deep brain and online tools |
 | `EMBED_MODEL`, `MEMORY_TOP_K`, `MEMORY_MIN_SIM`, `LEARN_FROM_CONVERSATION` | Long-term memory |
+| `LOG_CONVERSATIONS`, `CONVERSATION_DAYS`, `CONVERSATION_MIN_SIM` | The conversation log |
 | `SASS_OWNER`, `SASS_OTHERS` | How sarcastic Max is with you and with everyone else |
 | `REFERENCES_TOP_K`, `REFERENCES_MIN_SIM`, `STYLE_TOP_K` | How many pop-culture cards and style examples he's shown |
 | `DOCS_TOP_K`, `DOCS_MIN_SIM` | Documentation sections added automatically when clearly relevant |
@@ -239,7 +259,8 @@ sits, raises their scores.
 - Audio, video, transcripts and conversations never leave the Mac. Only search words, town
   names, page URLs and team ids are sent to the web services above.
 - Faces and voices are stored as **numbers only** (embeddings) in `data/max.db`, not as photos
-  or recordings. Remembered facts are in the same file; delete it to make Max forget everything.
+  or recordings. Remembered facts and the conversation log (text, 90 days, `LOG_CONVERSATIONS`)
+  are in the same file; delete it to make Max forget everything.
 - Personal details live in `max/profile.py`; keys in `.hermes_api_key`. Both are git-ignored,
   as are `data/` and `models/`.
 - Audio only ever plays on the robot's own speaker (`REQUIRE_ROBOT_SPEAKER`).
@@ -264,6 +285,9 @@ sits, raises their scores.
 
 ## Development
 
+- Tests: `uv pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest -q`. They cover
+  the memory database, knowledge loading, hybrid search, the conversation log, backup/restore
+  and the helpers, and need neither LM Studio nor the robot (embeddings are faked).
 - `examples/hello_motion.py`: a minimal SDK motion test (with Max stopped).
 - `voice_preview.py`: hear the voice presets and beeps on the robot's speaker.
 - Logs go to the terminal. `run_max.sh` writes the daemon's log to `/tmp/max_daemon.log`.

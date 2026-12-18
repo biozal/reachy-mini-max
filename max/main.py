@@ -73,10 +73,14 @@ class Max:
             mem = get_memory()
             new = mem.sync_profile() + (mem.import_hermes() if config.HERMES_ENABLED else 0)
             mem.reindex()
+            mem.load_knowledge()      # quick when nothing changed; picks up edited packs and restored backups
+            if config.LOG_CONVERSATIONS:
+                mem.prune_conversations(config.CONVERSATION_DAYS)
             c = mem.count()
             print(f"✓ Memory: {c['facts']} facts ({c['pinned']} pinned{f', {new} new' if new else ''}), "
                   f"{c['people']} people, {c['face_prints']} face / {c['voice_prints']} voice prints; "
-                  f"knows {c['cards']} pop-culture cards, {c['style']} style examples, {c['docs']} doc sections")
+                  f"knows {c['cards']} pop-culture cards, {c['style']} style examples, {c['docs']} doc sections; "
+                  f"{c['conversations']} past exchanges")
         except Exception as e:
             print(f"[memory unavailable] {e}")
         self.brain = Brain()
