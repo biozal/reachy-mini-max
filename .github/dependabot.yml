@@ -1,0 +1,22 @@
+# Dependabot: security fixes arrive as PRs as soon as an advisory is published (enabled in the
+# repo settings); these entries add a weekly check for ordinary version updates too.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    ignore:
+      # Pinned on purpose: max/main.py works around a camera memory leak in 1.16 (see README).
+      # Security advisories still produce PRs; only routine bumps are skipped.
+      - dependency-name: reachy-mini
+    groups:
+      ml-stack:
+        patterns: ["torch", "torchaudio", "onnxruntime", "numpy", "scipy", "speechbrain", "mlx-whisper", "kokoro-onnx", "silero-vad", "opencv-python-headless"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
