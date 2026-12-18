@@ -58,6 +58,7 @@ class Brain:
     def __init__(self):
         self.client = OpenAI(base_url=config.LLM_BASE_URL, api_key="lm-studio")
         self.history: list[dict] = []
+        self._turn_times: list[float] = []   # when each history exchange happened
 
     def warm_up(self) -> None:
         """Run the exact system prompt + tools through the model once, in the background.
@@ -110,7 +111,10 @@ class Brain:
             cards = mem.search_knowledge(vec, "card", config.REFERENCES_TOP_K, config.REFERENCES_MIN_SIM)
             style = mem.search_knowledge(vec, "style", config.STYLE_TOP_K, config.STYLE_MIN_SIM)
             docs = mem.search_knowledge(vec, "doc", config.DOCS_TOP_K, config.DOCS_MIN_SIM, query=query)
-            talks = mem.search_conversations(query, k=3, min_sim=config.CONVERSATION_MIN_SIM, vec=vec) \
+            # Exchanges still in the live history are already in front of the model: skip them.
+            window = self._turn_times[-config.HISTORY_TURNS:]
+            talks = mem.search_conversations(query, k=2, min_sim=config.CONVERSATION_MIN_SIM, vec=vec,
+                                             before=window[0] if window else None) \
                 if config.LOG_CONVERSATIONS else []
         except Exception as e:
             print(f"[memory] search failed: {e}", flush=True)
@@ -181,6 +185,7 @@ class Brain:
                 yield "Codex needs to be signed in first."
             else:
                 yield "Oops, my deeper brain had a hiccup. Try again in a moment."
+        self._turn_times.append(time.time())
         self.history += [{"role": "user", "content": user_text},
                          {"role": "assistant", "content": " ".join(spoken)}]
 
@@ -222,11 +227,14 @@ class Brain:
                       "talk, TV, someone talking to another person), reply with only the word SILENT. "
                       "If it continues your conversation, answer normally.]\n" + user_text)
         now = datetime.now().strftime("%A, %B %-d, %Y at %-I:%M %p")
+        t_notes = time.perf_counter()
         recalled = self._recall_note(user_text) + self._tone_note(seen)
+        t_notes = time.perf_counter() - t_notes
         messages.append({"role": "user", "content": f"[Now: {now}]\n{seen + chr(10) if seen else ''}{recalled}{prompt}"})
         spoken: list[str] = []
 
         for _round in range(4):  # at most a few lookups per question
+            t_ask, t_tok = time.perf_counter(), None
             stream = self.client.chat.completions.create(
                 model=config.LLM_MODEL, messages=messages, stream=True,
                 temperature=config.LLM_TEMPERATURE, max_tokens=config.LLM_MAX_TOKENS,
@@ -239,6 +247,9 @@ class Brain:
                 delta = chunk.choices[0].delta if chunk.choices else None
                 if delta is None:
                     continue
+                if t_tok is None and (delta.content or delta.tool_calls):
+                    t_tok = time.perf_counter() - t_ask
+                    print(f"   ⏱ notes {t_notes:.2f}s · model first token {t_tok:.2f}s", flush=True)
                 for tc in delta.tool_calls or []:
                     c = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
                     c["id"] = tc.id or c["id"]
@@ -292,9 +303,11 @@ class Brain:
                                  "content": run_tool(c["name"], c["args"])})
 
         # Keep only the spoken conversation in long-term history (not raw web pages).
+        self._turn_times.append(time.time())
         self.history += [{"role": "user", "content": user_text},
                          {"role": "assistant", "content": " ".join(spoken)}]
 
     def forget(self) -> None:
         """Clear the short-term conversation history."""
         self.history.clear()
+        self._turn_times.clear()

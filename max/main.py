@@ -156,6 +156,9 @@ class Max:
         self._set_state("answering")
         self.body.thinking()
         t0 = time.time()
+        if getattr(self, "_t_heard_end", None):
+            print(f"   ⏱ from end of speech to brain: {t0 - self._t_heard_end:.1f}s (whisper {getattr(self, 't_stt', 0):.1f}s)", flush=True)
+            self._t_heard_end = None
         print("🤖 Max: ", end="", flush=True)
         t_first = t_brain = None
         spoken: list[str] = []
@@ -612,6 +615,7 @@ class Max:
                 continue
 
             print(f"🧑 You: {text}")
+            self._t_heard_end = t_heard
             if heard_name:
                 self.body.alert()
                 angle = self.body.voice_angle(started, t_heard)

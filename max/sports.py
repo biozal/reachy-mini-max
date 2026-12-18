@@ -168,5 +168,7 @@ def summary() -> str:
     """The team summary for the prompt ('' until the first refresh)."""
     if not _summary["text"]:
         return ""
-    age = int((time.time() - _summary["at"]) / 60)
-    return f"Latest on {config.OWNER}'s teams (updated {age} min ago):\n{_summary['text']}"
+    # A fixed clock time, not "N min ago": this sits in the system prompt, and text that changes
+    # every minute breaks the model's prompt cache (2-3 s of re-reading per reply).
+    at = time.strftime("%-I:%M %p", time.localtime(_summary["at"]))
+    return f"Latest on {config.OWNER}'s teams (as of {at}):\n{_summary['text']}"

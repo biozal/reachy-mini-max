@@ -301,18 +301,20 @@ class Memory:
         return f"{when}: {speaker or 'someone'} said \"{said}\"; you replied \"{reply}\""
 
     def search_conversations(self, query: str, k: int = 5, min_sim: float = 0.55,
-                             vec: np.ndarray | None = None) -> list[str]:
-        """Past exchanges most related to query, as dated one-liners, oldest first."""
+                             vec: np.ndarray | None = None, before: float | None = None) -> list[str]:
+        """Past exchanges most related to query, as dated one-liners, oldest first.
+        before: skip exchanges from that time on (the ones still in the live conversation)."""
         vec = self.query_vector(query) if vec is None else vec
         if vec is None:
             return []
         with self._lock:
             rows = self.db.execute(
                 "SELECT rowid, distance FROM conversation_vectors WHERE embedding MATCH ? AND k = ? ORDER BY distance",
-                (vec.astype(np.float32).tobytes(), k)).fetchall()
+                (vec.astype(np.float32).tobytes(), k * 3 if before else k)).fetchall()
             hits = [self.db.execute("SELECT ts, speaker, said, reply FROM conversations WHERE id = ?", (cid,)).fetchone()
                     for cid, dist in rows if 1 - dist >= min_sim]
-        return [self._fmt_exchange(*h) for h in sorted(h for h in hits if h)]
+        hits = [h for h in hits if h and (before is None or h[0] < before)][:k]
+        return [self._fmt_exchange(*h) for h in sorted(hits)]
 
     def conversations_between(self, start: float, end: float, limit: int = 40) -> list[str]:
         """Exchanges in a time range (e.g. one day), as dated one-liners."""
