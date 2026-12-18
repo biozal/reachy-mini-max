@@ -9,6 +9,7 @@ it into the memory database (`data/max.db`); run it again after you change anyth
 | `style.jsonl` | Example exchanges in Max's voice. The few closest to what you say are shown to him each turn, so his tone fits the moment. |
 | `packs/*.jsonl` | Reference cards (movies, TV, games, music…). The cards closest to the conversation are offered to him as material to riff on. |
 | `interview.json` | Questions for `scripts/interview.py`, which teaches Max about you. |
+| `get_to_know.json` | Short questions Max asks out loud now and then (`max/curiosity.py`). `interview` links a question to the interview question it overlaps, so answered topics are skipped; `guest: true` marks questions fine for people he's just met. |
 | `local/` | Your own private additions (git-ignored): `local/persona.md` replaces `persona.md`, and `local/*.jsonl` are extra packs or style examples (a file named `style*.jsonl` is style). |
 
 ## Card format (`packs/*.jsonl`, one JSON object per line)

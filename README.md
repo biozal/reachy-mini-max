@@ -19,14 +19,23 @@ carry over to other setups.
 - **Deeper brain (optional)**: hard questions, planning and long-term memory go to
   [Hermes Agent](https://github.com/NousResearch/hermes-agent) running a larger local model.
   Saying "Codex" sends the request to an OpenAI Codex profile instead.
-- **See who's there**: recognizes faces he's been taught (YuNet + SFace, on-device), and his head
-  **follows your face**.
-- **Hear who's talking**: recognizes voices he's been taught (SpeechBrain ECAPA voiceprints), and
-  his head **turns toward your voice** when he can't see you (using the mic array's sound direction).
+- **See who's there**: his head **follows you** (Apple Vision finds faces and upper bodies, even
+  turned away), and he recognizes faces he's been taught (YuNet + SFace on the Neural Engine). A
+  face that's turned or too far away counts as "can't tell yet", never as a stranger.
+- **Hear who's talking**: recognizes voices he's been taught (SpeechBrain ECAPA voiceprints) and
+  keeps learning them as you talk; his head **turns toward your voice** when he can't see you.
+- **Get to know you**: a typed interview, plus now and then a get-to-know question out loud
+  ("What's the best concert you've ever been to?"). Everything he learns goes into his memory
+  and comes back whenever it's relevant.
+- **Know himself**: the time and date, live CPU, memory and storage of the Mac he runs on, the AI
+  models loaded, and how he is built ("Max, what models do you run on?").
+- **Nap**: "Max, sleep for 10 minutes" switches his mic and camera **off** (handy while a video
+  plays), and he wakes up by himself.
 - **Privacy-aware**: he only shares your private details (reminders, memories, family) when the
   camera or the voice recognition says it's you.
-- **Personality**: little droid "bee-boops" while he's thinking or researching, antenna
-  wiggles, a curious head tilt, and bee-boop **songs** ("Max, sing Daisy").
+- **Personality**: a sarcastic little robot and a friend, a bit like Rocky from *Project Hail
+  Mary*. Droid "bee-boops" while he thinks, antenna wiggles, a curious head tilt, and bee-boop
+  **songs**, Christmas carols included ("Max, sing Jingle Bells").
 
 ## How it fits together
 
@@ -49,11 +58,17 @@ carry over to other setups.
 | `max/hermes_link.py` | Bridge to Hermes Agent's local OpenAI-compatible API. |
 | `max/voice.py` | Kokoro text-to-speech plus the robot effects; voice presets. |
 | `max/body.py` | One 30 Hz motion stream for head and antennas: face/voice following, gestures, thinking beeps. |
-| `max/memory.py` | Long-term memory: SQLite + sqlite-vec database `data/max.db` (facts, people, face and voice prints). |
-| `knowledge/` | Max's persona, style examples, pop-culture packs and interview questions (see below). |
+| `max/memory.py` | Long-term memory: SQLite + sqlite-vec database `data/max.db` (facts, knowledge, conversations, people, face and voice prints). |
+| `knowledge/` | Max's persona, style examples, pop-culture packs, interview and get-to-know questions (see below). |
 | `max/learning.py` | After each exchange, decides what to add, update or delete in memory. |
-| `max/faces.py` | Camera reader, face detection and recognition (prints stored in `data/max.db`). |
-| `max/voices.py` | Voice recognition (prints stored in `data/max.db`). |
+| `max/curiosity.py` | Get-to-know questions: when to ask, what's been asked, what's already known. |
+| `max/faces.py` | Camera reader, face detection and recognition (prints stored in `data/max.db`); camera off/on for naps. |
+| `max/face_vision.py` | Apple Vision (PyObjC): faces, upper bodies and head angle, for following. |
+| `max/face_ane.py` | YuNet and SFace run with onnxruntime + CoreML on the Neural Engine. |
+| `max/voices.py` | Voice recognition, with automatic learning during conversation (prints stored in `data/max.db`). |
+| `max/self_status.py` | The `system_status` and `about_myself` tools. |
+| `max/naptime.py` | Understands "sleep for 10 minutes" / "until 3 pm" for naps. |
+| `max/mic.py` | Mutes the mic array in hardware during naps (and unmutes it at startup if a nap was cut short). |
 | `max/songs.py` | Bee-boop song synthesizer and songbook. |
 | `max/config.py` | All the settings. |
 | `max/profile_example.py` | Template for your private `max/profile.py`. |
@@ -97,8 +112,13 @@ Then:
 This starts the LM Studio server and loads the models, starts Hermes and the robot daemon if
 they aren't running, then starts Max. Stop with Ctrl-C.
 
-Every 30 s Max logs a health line: what he's doing, mic rate and level, faces seen, head angle,
-voice direction and memory use. If he ever goes quiet, that line shows why.
+Every 30 s Max logs a health line: what he's doing, mic rate and level (or `mic OFF` during a
+nap), faces seen and the camera's frame age, head angle, voice direction, CPU and memory. If he
+ever goes quiet, that line shows why. Each reply also logs where the time went:
+`⏱ from end of speech to brain`, `notes` (memory search) and `model first token`.
+
+`run_max.sh` refuses to start a second Max (two copies fight over the motors and shake the
+robot). To stop him, press Ctrl-C, or `pkill -INT -f "^python -m max\.main"`.
 
 ## Talking to Max
 
@@ -111,14 +131,19 @@ voice direction and memory use. If he ever goes quiet, that line shows why.
 | "Actually, my favorite pizza is Hawaiian now" / "forget my pizza preference" | Memory updated / deleted |
 | "Max, when is Sam's birthday?" | Answered from memory |
 | "Max, ask Codex to …" | Sends the request to the Codex agent |
-| "Max, learn my face" / "learn this face, this is Sam" / "forget Sam's face" | Face recognition |
-| "Max, learn my voice" / "learn a new voice" / "meet someone new" / "forget Sam's voice" | Voice recognition: he asks the name, then has the person repeat a few sentences |
-| "Max, sing Daisy" / "sing a lullaby" / "sing me a song" | Bee-boop songs |
+| "Max, learn my face" / "learn this face, this is Sam" / "forget Sam's face" | Face recognition: he turns toward your voice, waits until he really sees your face, then asks you to look straight, left, right and up |
+| "Max, learn my voice" / "learn a new voice" / "meet someone new" / "forget Sam's voice" | Voice recognition: he asks the name, has the person repeat a few short 3-word phrases and answer a few easy questions, then tests himself |
+| "Max, ask me something" / "get to know me" | A get-to-know question right away |
+| "Max, what time is it?" / "how hard is the Mac working?" / "how are you programmed?" | Time, live system readings, and how he's built |
+| "Max, sing Daisy" / "sing Jingle Bells" / "sing me a song" | Bee-boop songs |
 | "Max, start over" | Clears the conversation |
-| "Max, go to sleep" … "Max!" | Sleep and wake up |
+| "Max, go to sleep" … "Max!" | Sleep (still listening for his name) and wake up |
+| "Max, sleep for 10 minutes" / "take a nap until 3 pm" / "turn off your mic for half an hour" | Nap: mic muted in hardware and camera **off**, then he wakes up by himself. `scripts/nap_max.sh 10` does the same without a word (handy before playing a video); `scripts/wake_max.sh` wakes him early |
 
 **Songs**: Daisy Bell (HAL's song from *2001*), the *2001* sunrise fanfare, The Blue Danube,
-Twinkle Twinkle Little Star, Happy Birthday, and two originals, "Droid Fanfare" and "Happy Beeps".
+Twinkle Twinkle Little Star, Happy Birthday, the carols Jingle Bells, Silent Night, Deck the Halls
+and We Wish You a Merry Christmas, and three originals: "Droid Fanfare", "Happy Beeps" and
+"Jingle Beeps".
 Movie themes that are still under copyright aren't included; ask for one and Max plays his
 own fanfare instead.
 
@@ -138,7 +163,10 @@ in [`knowledge/`](knowledge/README.md):
 
 **Teach Max about you** with the interview, a typed Q&A (questions in `knowledge/interview.json`).
 Each answer becomes facts in his memory, and he may ask a follow-up. Skip with Enter; quit any
-time and it resumes later.
+time and it resumes later. Max also asks questions himself (`knowledge/get_to_know.json`): at
+most one every `GET_TO_KNOW_MINUTES` (45) for you and `GET_TO_KNOW_GUEST_MINUTES` (10) for other
+people he recognizes, only in relaxed chat, never twice, and never one the interview or his
+memory already answers.
 
 ```sh
 .venv/bin/python scripts/interview.py                # you (the owner)
@@ -181,6 +209,10 @@ what was said and at related memories, and returns facts to add, update or delet
 "remember that…", corrections ("it's Hawaiian now") and things mentioned in passing ("by the
 way, Sam's birthday is March 14th") are all stored, while questions and small talk aren't.
 The log shows `🧠 + / ~ / -` lines when memory changes. Turn it off with `LEARN_FROM_CONVERSATION`.
+
+**Answers to his questions.** The learning step sees what Max just said, so a short answer to his
+question ("Journey, for sure") becomes a fact ("Sam's favorite band is Journey."). How someone
+wants him to answer ("give me the weather in Celsius too") is saved the same way.
 
 **How he remembers.** Before each answer, the facts closest to your question (cosine similarity
 over `MEMORY_MIN_SIM`, at most `MEMORY_TOP_K`) are added in a `[Memory: …]` note, and he can
@@ -239,6 +271,11 @@ Settings live in `max/config.py`. The most useful ones:
 | `THINKING_SOUNDS`, `THINKING_SOUNDS_VOLUME`, `THINKING_SOUNDS_AFTER` | The bee-boops while he thinks |
 | `FOLLOW_FACES`, `FOLLOW_VOICE`, `TURN_TO_VOICE` | Head following |
 | `FACE_ID`, `VOICE_ID`, `VOICE_MATCH` | Recognition on/off and how sure voice recognition must be |
+| `FACE_VISION`, `FACE_NEURAL_ENGINE` | Apple Vision following, and face models on the Neural Engine |
+| `VOICE_ADAPT_SECONDS`, `VOICE_ADAPT_SCORE`, `VOICE_ADAPT_WITH_FACE` | When he learns more of a voice during conversation |
+| `CARRY_OVER_SECONDS` | How long a recognised speaker stays "still talking" for short replies like "okay" |
+| `ANTENNA_REST`, `TRACK_IDLE_HZ` | Antenna motors off while still; face checks per second when nobody's around |
+| `GET_TO_KNOW`, `GET_TO_KNOW_MINUTES`, `GET_TO_KNOW_GUEST_MINUTES` | His get-to-know questions |
 | `WAKE_WORDS`, `FOLLOW_UP_SECONDS` | Wake word variants and the follow-up window |
 | `HERMES_ENABLED`, `INTERNET_TOOLS` | Optional deep brain and online tools |
 | `EMBED_MODEL`, `MEMORY_TOP_K`, `MEMORY_MIN_SIM`, `LEARN_FROM_CONVERSATION` | Long-term memory |
@@ -251,8 +288,9 @@ Settings live in `max/config.py`. The most useful ones:
 
 **Tuning voice recognition:** for every sentence Max hears, the log shows a score such as
 `voice ~Sam 0.41`. Set `VOICE_MATCH` between the scores of the person he should recognize and
-everyone else (TV included). Teaching a voice several times, from where that person usually
-sits, raises their scores.
+everyone else (TV included). `scripts/calibrate_voice.py` scores dozens of synthetic voices
+against the people he knows, to show how high strangers score. Teaching a voice from where that
+person usually sits raises their scores, and he keeps learning while you talk.
 
 ## Privacy
 
@@ -282,12 +320,26 @@ sits, raises their scores.
   can't test Max by playing speech through his speaker.
 - **Face recognition needs light.** In a dark room the camera can't find faces; voice
   recognition and voice following still work.
+- **Replies feel slow.** Check the `⏱` lines. The model's first token should take about a
+  second. Anything in the system prompt that changes every message (a clock, "N minutes ago")
+  breaks LM Studio's prompt cache and costs seconds; keep changing text in the per-message notes.
+- **He reacts to a video or the TV.** Put him down for a nap: "Max, sleep for 10 minutes".
+- **The antennas buzz.** They hunt around their target while holding still; `ANTENNA_REST`
+  switches their motors off after 1.5 s at rest.
+- **Shutting down can hang** on Ctrl-C (a background thread doesn't exit). Wait 30 s, then
+  `pkill -9 -f "^python -m max\.main"`.
 
 ## Development
 
 - Tests: `uv pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest -q`. They cover
-  the memory database, knowledge loading, hybrid search, the conversation log, backup/restore
-  and the helpers, and need neither LM Studio nor the robot (embeddings are faked).
+  the memory database, knowledge loading, hybrid search, the conversation log, backup/restore,
+  get-to-know questions, nap phrasing and the helpers, and need neither LM Studio nor the robot
+  (embeddings are faked).
+- **How everything works, in depth:** the skill files in [`.claude/skills/`](.claude/skills/)
+  explain each part (architecture, running and testing, memory, recognition, personality,
+  speed, body and hardware, privacy and releases). They're written for people and for AI coding
+  agents such as Claude Code, which load them automatically when working in this repo.
+- Security: see [SECURITY.md](SECURITY.md) (Dependabot, pip-audit, CodeQL, secret scanning).
 - `examples/hello_motion.py`: a minimal SDK motion test (with Max stopped).
 - `voice_preview.py`: hear the voice presets and beeps on the robot's speaker.
 - Logs go to the terminal. `run_max.sh` writes the daemon's log to `/tmp/max_daemon.log`.
