@@ -30,12 +30,28 @@ struct ContentView: View {
                 .padding(8)
                 .background(.orange.opacity(0.2))
             }
-            TabView(selection: $tab) {
-                LiveView().padding(.top, 12).tabItem { Label("Live", systemImage: "eye") }.tag("live")
-                LogView().padding(.top, 12).tabItem { Label("Log", systemImage: "text.alignleft") }.tag("log")
-                MemoryView().padding(.top, 12).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
+            // Our own switcher instead of TabView: macOS draws TabView's tabs straddling the
+            // content box's border, so the control and the content always ran together.
+            Picker("", selection: $tab) {
+                Label("Live", systemImage: "eye").tag("live")
+                Label("Log", systemImage: "text.alignleft").tag("log")
+                Label("Memory", systemImage: "brain").tag("memory")
             }
-            .padding(8)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 360)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
+            Divider()
+            Group {
+                switch tab {
+                case "log": LogView()
+                case "memory": MemoryView()
+                default: LiveView()
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onChange(of: tab) { _, new in store.liveVisible = (new == "live") }
     }

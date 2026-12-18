@@ -143,6 +143,8 @@ The app gets everything from a small diagnostics server inside Max (`max/diag.py
 only from this Mac (127.0.0.1) and only with the token Max writes to `~/.max_diag_token`
 (readable by you alone). The app never opens the camera or microphone itself. Turn the server
 off with `DIAG_ENABLED = False`.
+Everything it shows, how it works, security and troubleshooting:
+[apps/MaxMonitor/README.md](apps/MaxMonitor/README.md).
 
 ## Talking to Max
 
