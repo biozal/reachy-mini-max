@@ -124,7 +124,8 @@ class Brain:
             notes += "[Pop culture you could riff on, only if it fits naturally: " + " | ".join(c["text"] for c in cards) + "]\n"
         if talks:
             print(f"   💬 earlier: {len(talks)} related exchange(s)", flush=True)
-            notes += "[Earlier conversations that may be relevant: " + " | ".join(talks) + "]\n"
+            notes += ("[Earlier conversations that may be relevant (for what was said only; don't copy your old "
+                      "wording or tone): " + " | ".join(talks) + "]\n")
         if docs:
             print(f"   📚 docs: {', '.join(d['title'][:40] for d in docs)}", flush=True)
             notes += ("[Docs: sections from documentation you studied that may answer this; use search_docs "
@@ -142,7 +143,9 @@ class Brain:
                  "none": "no sarcasm, just warm and helpful"}
         if (f"sounds like {owner}." in seen or f"person in front of you is {owner}." in seen
                 or f"it is still {owner} talking" in seen):
-            return f"[Tone: this is {owner}: {level[config.SASS_OWNER]}.]\n"
+            return (f"[Tone: this is {owner}, your friend: {level[config.SASS_OWNER]}, but never about him being "
+                    "kind or nice to you: kindness gets warmth back, Rocky style. Never end by asking what he "
+                    "needs.]\n")
         # Someone else positively recognised, or an unknown face at the camera. (An unknown
         # voice alone doesn't count: voice ID misses the owner too often.)
         import re

@@ -211,6 +211,7 @@ class Eyes:
                 faces, bodies = [], []
             if faces:
                 d = faces[0]
+                self.last_face_t = time.time()       # a real face (not just a body) was in view
                 out = ((d["x"] + d["w"] / 2) / w, (d["y"] + d["h"] / 2) / h)
             elif bodies:          # face turned away or too dark: aim at the head end of the body
                 d = bodies[0]
@@ -224,6 +225,7 @@ class Eyes:
             if dets is not None and len(dets):
                 d = max(dets, key=lambda d: d[2] * d[3])
                 out = ((d[0] + d[2] / 2) / w, (d[1] + d[3] / 2) / h)
+                self.last_face_t = time.time()
         self._ff_t, self._ff_last = t, (None if out is None else (*out, time.time() - t))
         return None if out is None else (*out, time.time() - t)
 

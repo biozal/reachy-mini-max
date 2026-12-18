@@ -288,6 +288,10 @@ class Body:
         pick = speech if len(speech) >= 2 else [a for a, _ in window]
         return float(np.median(pick)) if pick else None
 
+    def hold_gaze(self, seconds: float) -> None:
+        """Keep looking where we're looking (no drifting back to centre) for a while; 0 releases."""
+        self._voice_hold = time.monotonic() + seconds if seconds > 0 else 0.0
+
     def turn_toward(self, doa_angle: float) -> None:
         """Look toward a voice (DoA: 0 rad = left, pi/2 = front, pi = right), unless a face is in view."""
         if time.monotonic() - self._face_seen < 1.0:

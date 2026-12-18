@@ -471,9 +471,33 @@ class Max:
         if name is None:
             self.say("Whose face is it? Say something like: Max, learn this face, this is Sam.")
             return
+        # First find them: turn toward the voice, hold that direction (no drifting back to centre)
+        # and wait for an actual face, not just a body, before learning anything.
+        angle = getattr(self, "_voice_from", None)
+        if angle is not None:
+            self.body.turn_toward(angle)
+        self.body.hold_gaze(60)
+        try:
+            self.say(f"Okay {name}, let me find you. Look at me.")
+            t0 = time.time()
+            while time.time() - t0 < 8 and time.time() - getattr(self.eyes, "last_face_t", 0) > 0.5:
+                time.sleep(0.2)
+            if time.time() - getattr(self.eyes, "last_face_t", 0) > 0.5:
+                print("   👀 learn face: no face found to learn")
+                body_seen = time.monotonic() - self.body._face_seen < 2
+                self.say("I can see you, but from here your face is too small or too dark for me to learn. "
+                         "Come a little closer, or turn on a light, and ask me again." if body_seen else
+                         "I can't see your face from here. Come sit in front of me, and ask me again.")
+                return
+            self._learn_face_views(name)
+        finally:
+            self.body.hold_gaze(0)
+
+    def _learn_face_views(self, name: str) -> None:
+        """Collect views from several angles (the camera keeps following the face meanwhile)."""
         # Several angles, not just straight on: a turned head otherwise looks like a stranger.
         n = 0
-        for prompt, secs in ((f"Okay {name}! Look right at me for a few seconds.", 4.0),
+        for prompt, secs in ((f"Found you, {name}! Look right at me for a few seconds.", 4.0),
                              ("Now turn your head a little to your left.", 3.0),
                              ("And a little to your right.", 3.0),
                              ("Now tilt your chin up a bit, like you're looking over me.", 3.0)):
@@ -591,6 +615,7 @@ class Max:
             if heard_name:
                 self.body.alert()
                 angle = self.body.voice_angle(started, t_heard)
+                self._voice_from = angle
                 if angle is not None:
                     print(f"   🎯 voice from {math.degrees(math.pi / 2 - angle):+.0f}° (+ = his left)")
                     if config.TURN_TO_VOICE:

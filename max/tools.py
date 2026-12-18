@@ -22,6 +22,20 @@ _TEAM_EXAMPLE = " or ".join(repr(t["aliases"][0].title()) for t in config.FAVORI
 
 TOOLS = [
     {"type": "function", "function": {
+        "name": "system_status",
+        "description": "Live readings from the computer you run on: CPU, memory and storage in use, uptime, the AI "
+                       "models loaded right now and how much memory they take, and your own CPU and memory use. "
+                       "ALWAYS use for any question about the computer, the Mac, CPU, memory, RAM, disk, storage, "
+                       "load, how hard it's working, or how much you are using. Never guess these numbers.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "about_myself",
+        "description": "How you, Max, are built: your body, which AI model does each job (brain, hearing, voice, "
+                       "eyes, voice and face recognition, memory), what you remember, and your code. ALWAYS use "
+                       "when asked what you run on, what models you use, how you work, how you're programmed, or "
+                       "what you're made of. Never guess about yourself.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
         "name": "get_weather",
         "description": "Current weather and the forecast for the next few days for a place. "
                        "ALWAYS use for any question about weather, temperature, tonight's low, rain, snow, or whether to bring an umbrella or jacket. Never answer weather questions without calling this.",
@@ -102,7 +116,8 @@ FILLERS = {"get_weather": "Let me check the weather!", "web_search": "Ooh, let m
            "read_webpage": "Reading that now.",
            "team_update": "Ooh, let me check on the team!",
            "recall": "Let me search my memory banks!", "conversation_log": "Checking my logs!", "search_docs": "Checking the docs!",
-           "ask_hermes": "Hmm, let me think about that one.", "ask_codex": "Okay, asking Codex!"}
+           "ask_hermes": "Hmm, let me think about that one.", "ask_codex": "Okay, asking Codex!",
+           "system_status": "Checking my vitals!", "about_myself": "Running a self-diagnostic!"}
 
 
 def _geocode(location: str) -> dict | None:
@@ -245,7 +260,8 @@ def run_tool(name: str, args_json: str) -> str:
     """Run a tool call from the LLM; errors come back as text for the LLM to handle."""
     from .sports import team_update
     from . import reminders
-    fn = {"get_weather": get_weather, "web_search": web_search, "read_webpage": read_webpage,
+    from .self_status import about_myself, system_status
+    fn = {"system_status": system_status, "about_myself": about_myself, "get_weather": get_weather, "web_search": web_search, "read_webpage": read_webpage,
           "team_update": team_update, "set_reminder": reminders.set_reminder,
           "set_timer": reminders.set_timer, "list_reminders": reminders.list_reminders,
           "cancel_reminder": reminders.cancel_reminder,
