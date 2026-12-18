@@ -31,9 +31,9 @@ struct ContentView: View {
                 .background(.orange.opacity(0.2))
             }
             TabView(selection: $tab) {
-                LiveView().tabItem { Label("Live", systemImage: "eye") }.tag("live")
-                LogView().tabItem { Label("Log", systemImage: "text.alignleft") }.tag("log")
-                MemoryView().tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
+                LiveView().padding(.top, 12).tabItem { Label("Live", systemImage: "eye") }.tag("live")
+                LogView().padding(.top, 12).tabItem { Label("Log", systemImage: "text.alignleft") }.tag("log")
+                MemoryView().padding(.top, 12).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
             }
             .padding(8)
         }

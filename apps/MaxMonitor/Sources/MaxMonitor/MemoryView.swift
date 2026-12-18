@@ -8,7 +8,7 @@ struct MemoryView: View {
     @State private var days = 1
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 12) {
             HStack {
                 Picker("", selection: $mode) {
                     Text("Facts").tag("facts")

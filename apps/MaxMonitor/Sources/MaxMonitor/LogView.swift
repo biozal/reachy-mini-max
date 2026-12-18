@@ -35,7 +35,7 @@ struct LogView: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 12) {
             HStack {
                 Picker("", selection: $filter) {
                     ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
