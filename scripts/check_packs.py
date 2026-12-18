@@ -12,7 +12,7 @@ from pathlib import Path
 KINDS = {"movie", "tv", "game", "book", "comic", "song", "album", "artist", "character", "meme", "other"}
 THEMES = {"robots", "ai", "time travel", "space", "sci-fi", "action", "superheroes", "star wars", "marvel",
           "video games", "music", "80s", "90s", "70s", "comedy", "rock", "pop", "metal", "grunge", "blues",
-          "jazz", "prog", "synth"}
+          "jazz", "prog", "synth", "christmas"}
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 

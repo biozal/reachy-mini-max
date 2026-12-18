@@ -29,7 +29,7 @@ it into the memory database (`data/max.db`); run it again after you change anyth
 | `title` | yes | Official title (or character/artist name). |
 | `year` | no | Release year (first year for a series). |
 | `kind` | yes | `movie`, `tv`, `game`, `book`, `comic`, `song`, `album`, `artist`, `character`, `meme`, `other`. |
-| `themes` | yes | From: `robots`, `ai`, `time travel`, `space`, `sci-fi`, `action`, `superheroes`, `star wars`, `marvel`, `video games`, `music`, `80s`, `90s`, `70s`, `comedy`, `rock`, `pop`, `metal`, `grunge`, `blues`, `jazz`, `prog`, `synth`. |
+| `themes` | yes | From: `robots`, `ai`, `time travel`, `space`, `sci-fi`, `action`, `superheroes`, `star wars`, `marvel`, `video games`, `music`, `80s`, `90s`, `70s`, `comedy`, `rock`, `pop`, `metal`, `grunge`, `blues`, `jazz`, `prog`, `synth`, `christmas`. |
 | `about` | yes | One or two plain sentences. |
 | `characters` | no | Notable characters (and who played them, if useful). |
 | `quotes` | no | At most 4 short, famous lines (15 words or fewer each), exactly as commonly quoted. Leave out anything you're not sure of. **No song lyrics**: songs are referenced by title. |

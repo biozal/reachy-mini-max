@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 source .venv/bin/activate
 
 # Two Maxes at once fight over the motors (he shakes), the camera and the mic. Never start a second.
-if pgrep -f "python -m max.main" >/dev/null; then
-  echo "Max is already running (pid $(pgrep -f 'python -m max.main' | tr '\n' ' ')). Stop him first." >&2
+if pgrep -f "^python -m max\.main" >/dev/null; then
+  echo "Max is already running (pid $(pgrep -f '^python -m max\.main' | tr '\n' ' ')). Stop him first." >&2
   exit 1
 fi
 

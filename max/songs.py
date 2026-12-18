@@ -1,7 +1,7 @@
 """Max's bee-boop songs: tunes played in a little droid's whistle voice.
 
 Only public-domain melodies (Daisy Bell, the 2001 fanfare, The Blue Danube, Twinkle Twinkle,
-Happy Birthday) and Max's own originals. Movie themes still under copyright aren't included.
+Happy Birthday, and traditional Christmas carols) and Max's own originals. Movie themes still under copyright aren't included.
 
 Each note = a droid "bee": scoops up into pitch, a little 2nd/3rd harmonic like a tiny speaker,
 vibrato on long notes, and a soft edge so notes pop rather than click.
@@ -24,7 +24,56 @@ def _freq(note: str) -> float:
 
 
 # (title, beats per minute, [(note or "-" for a rest, beats), ...], words that ask for it)
+# Christmas songs come first: pick() takes the first match, and "jingle BELLs" must not pick Daisy Bell.
 SONGS: dict[str, dict] = {
+    "jinglebeeps": {
+        "title": "Jingle Beeps, my own robot Christmas song", "xmas": True,
+        "bpm": 150, "keys": ["jingle beep", "robot christmas", "your christmas song", "your own christmas"],
+        "notes": [("G5", 0.5), ("E5", 0.5), ("G5", 0.5), ("C6", 1.5), ("-", 0.5),
+                  ("A5", 0.5), ("G5", 0.5), ("E5", 0.5), ("D5", 1.5), ("-", 0.5),
+                  ("F5", 0.5), ("F5", 0.5), ("A5", 0.5), ("G5", 0.5), ("E5", 0.5), ("C5", 0.5), ("D5", 1),
+                  ("G5", 0.5), ("E5", 0.5), ("G5", 0.5), ("C6", 0.5), ("B5", 0.5), ("D6", 0.5), ("C6", 2)],
+    },
+    "jingle": {
+        "title": "Jingle Bells, the first song ever played in space", "xmas": True,
+        "bpm": 200, "keys": ["jingle bell", "jingle", "sleigh", "one horse open"],
+        "notes": [("E5", 1), ("E5", 1), ("E5", 2), ("E5", 1), ("E5", 1), ("E5", 2),
+                  ("E5", 1), ("G5", 1), ("C5", 1.5), ("D5", 0.5), ("E5", 4),
+                  ("F5", 1), ("F5", 1), ("F5", 1.5), ("F5", 0.5), ("F5", 1), ("E5", 1), ("E5", 1), ("E5", 0.5), ("E5", 0.5),
+                  ("E5", 1), ("D5", 1), ("D5", 1), ("E5", 1), ("D5", 2), ("G5", 2),
+                  ("E5", 1), ("E5", 1), ("E5", 2), ("E5", 1), ("E5", 1), ("E5", 2),
+                  ("E5", 1), ("G5", 1), ("C5", 1.5), ("D5", 0.5), ("E5", 4),
+                  ("F5", 1), ("F5", 1), ("F5", 1.5), ("F5", 0.5), ("F5", 1), ("E5", 1), ("E5", 1), ("E5", 0.5), ("E5", 0.5),
+                  ("G5", 1), ("G5", 1), ("F5", 1), ("D5", 1), ("C5", 4)],
+    },
+    "silent": {
+        "title": "Silent Night", "xmas": True,
+        "bpm": 160, "keys": ["silent night", "silent", "holy night"],
+        "notes": [("G4", 1.5), ("A4", 0.5), ("G4", 1), ("E4", 3),
+                  ("G4", 1.5), ("A4", 0.5), ("G4", 1), ("E4", 3),
+                  ("D5", 2), ("D5", 1), ("B4", 3), ("C5", 2), ("C5", 1), ("G4", 3),
+                  ("A4", 2), ("A4", 1), ("C5", 1.5), ("B4", 0.5), ("A4", 1), ("G4", 1.5), ("A4", 0.5), ("G4", 1), ("E4", 3),
+                  ("A4", 2), ("A4", 1), ("C5", 1.5), ("B4", 0.5), ("A4", 1), ("G4", 1.5), ("A4", 0.5), ("G4", 1), ("E4", 3),
+                  ("D5", 2), ("D5", 1), ("F5", 1.5), ("D5", 0.5), ("B4", 1), ("C5", 3), ("E5", 3),
+                  ("C5", 1), ("G4", 1), ("E4", 1), ("G4", 1.5), ("F4", 0.5), ("D4", 1), ("C4", 6)],
+    },
+    "deck": {
+        "title": "Deck the Halls", "xmas": True,
+        "bpm": 150, "keys": ["deck the hall", "fa la la", "deck", "holly"],
+        "notes": [("G5", 1.5), ("F5", 0.5), ("E5", 1), ("D5", 1), ("C5", 1), ("D5", 1), ("E5", 1), ("C5", 1),
+                  ("D5", 0.5), ("E5", 0.5), ("F5", 0.5), ("D5", 0.5), ("E5", 1.5), ("D5", 0.5), ("C5", 1), ("B4", 1), ("C5", 2),
+                  ("G5", 1.5), ("F5", 0.5), ("E5", 1), ("D5", 1), ("C5", 1), ("D5", 1), ("E5", 1), ("C5", 1),
+                  ("D5", 0.5), ("E5", 0.5), ("F5", 0.5), ("D5", 0.5), ("E5", 1.5), ("D5", 0.5), ("C5", 1), ("B4", 1), ("C5", 2)],
+    },
+    "wishyou": {
+        "title": "We Wish You a Merry Christmas", "xmas": True,
+        "bpm": 170, "keys": ["we wish you", "wish you a merry", "figgy pudding"],
+        "notes": [("G4", 1),
+                  ("C5", 1), ("C5", 0.5), ("D5", 0.5), ("C5", 0.5), ("B4", 0.5), ("A4", 1), ("A4", 1),
+                  ("A4", 1), ("D5", 1), ("D5", 0.5), ("E5", 0.5), ("D5", 0.5), ("C5", 0.5), ("B4", 1), ("G4", 1),
+                  ("G4", 1), ("E5", 1), ("E5", 0.5), ("F5", 0.5), ("E5", 0.5), ("D5", 0.5), ("C5", 1), ("A4", 1),
+                  ("G4", 0.5), ("G4", 0.5), ("A4", 1), ("D5", 1), ("B4", 1), ("C5", 3)],
+    },
     "daisy": {
         "title": "Daisy Bell, the song HAL sings in 2001",
         "bpm": 160, "keys": ["daisy", "bicycle", "hal", "bell"],
@@ -86,8 +135,14 @@ SONGS: dict[str, dict] = {
 
 
 def pick(text: str) -> str:
-    """Which song does this request mean? Random if none is named."""
+    """Which song does this request mean? A random carol for "a Christmas song", else random."""
     t = text.lower()
+    xmas = [k for k, s in SONGS.items() if s.get("xmas")]
+    for key in xmas:
+        if any(k in t for k in SONGS[key]["keys"]):
+            return key
+    if re.search(r"christmas|xmas|carol|holiday|festive|santa", t):   # "Blue Christmas" is no waltz
+        return random.choice(xmas)
     for key, song in SONGS.items():
         if any(k in t for k in song["keys"]):
             return key
