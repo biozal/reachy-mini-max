@@ -17,7 +17,9 @@ from .body import Body, chirp, droid_chatter
 from .brain import Brain
 from .ears import Ears
 from .voice import Voice
-from . import reminders, hermes_link
+from . import reminders
+from . import hermes_link
+from .naptime import parse_nap, say_length
 
 WAKE_RE = re.compile(r"\b(" + "|".join(re.escape(w) for w in config.WAKE_WORDS) + r")\b", re.I)
 PHANTOMS = {"", "you", "thank you", "thank you.", "thanks for watching!", "bye.", ".", "hey max."}
@@ -190,6 +192,45 @@ class Max:
         print(f"   (whisper {stt:.1f}s · first words {t_brain or 0:.1f}s · first sound {t_first or 0:.1f}s · total {time.time() - t0:.1f}s)")
         self._finish_speaking()
         self.body.neutral()
+
+    # --- naps: mic and camera fully off for a while ----------------------------------
+    def nap(self, seconds: float) -> None:
+        """Turn the mic and camera off for `seconds`, then wake up by himself.
+
+        Nothing is heard or seen meanwhile (the mic capture is stopped, the mic array isn't
+        polled, the camera device is released), so he can't be woken by voice: the nap ends on
+        time, or early with scripts/wake_max.sh. Reminders and timers still go off.
+        """
+        import signal
+        end = time.time() + seconds
+        self.say(f"Okay. Mic and camera off for {say_length(seconds)}. "
+                 f"I'll be back at {time.strftime('%-I:%M', time.localtime(end))}. Shh.")
+        self._play(chirp("sleep")); self._finish_speaking()
+        self._wake_now = False
+        signal.signal(signal.SIGUSR1, lambda *_: setattr(self, "_wake_now", True))
+        self.body.mic_off = True
+        self.media.stop_recording()
+        if self.eyes is not None and hasattr(self.eyes, "camera_off"):
+            self.eyes.camera_off()
+        self.body.sleep()
+        self._set_state("napping (mic and camera off)")
+        print(f"   💤 napping until {time.strftime('%H:%M:%S', time.localtime(end))} (mic and camera off)", flush=True)
+        try:
+            while time.time() < end and not self._wake_now:
+                time.sleep(1)
+                if reminders.has_due():
+                    self.announce_due()        # the speaker still works; the mic stays off
+        finally:
+            if self.eyes is not None and hasattr(self.eyes, "camera_on"):
+                self.eyes.camera_on()
+            self.media.start_recording()
+            self.body.mic_off = False
+            self.asleep = False
+            self.body.wake()
+            time.sleep(1.5)
+            self.ears.flush()
+        print("   ☀️  nap over: mic and camera on", flush=True)
+        self.say("Yawn! I'm back. Mic and camera are on.")
 
     # --- reminders ---------------------------------------------------------------
     def _due(self) -> bool:
@@ -541,14 +582,22 @@ class Max:
                 b = self.body
                 face = time.monotonic() - b._face_seen if b._face_seen else None
                 mem = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30
-                cam = "" if self.eyes is None or getattr(self.eyes, "camera_awake", True) else " (camera resting)"
+                cam = ""
+                if self.eyes is not None:
+                    if getattr(self.eyes, "_off", False):
+                        cam = " (camera off)"
+                    elif not getattr(self.eyes, "camera_awake", True):
+                        cam = " (camera resting)"
+                    elif getattr(self.eyes, "_frame_t", 0):
+                        cam = f" (camera frame {time.time() - self.eyes._frame_t:.1f}s old)"
+                napping = self.body.mic_off
                 ru = resource.getrusage(resource.RUSAGE_SELF)
                 cpu_s = ru.ru_utime + ru.ru_stime
                 cpu = (cpu_s - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[0]) / max(
                     1e-6, time.time() - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[1])
                 self._cpu_last = (cpu_s, time.time())
                 print(f"   [health {time.strftime('%H:%M:%S')}] {self.state} for {time.time() - self.state_t:.0f}s · "
-                      f"mic {h['rate'] / 1000:.1f}k/s peak {h['peak']:.3f} speech {h['vad']:.2f} · "
+                      + ("mic OFF · " if napping else f"mic {h['rate'] / 1000:.1f}k/s peak {h['peak']:.3f} speech {h['vad']:.2f} · ") +
                       f"face {'never' if face is None else f'{face:.0f}s ago'}{cam} head yaw {b._yaw:+.0f}° "
                       f"voice {'?' if not b.doa else f'{math.degrees(math.pi / 2 - b.doa[0]):+.0f}°'} · "
                       f"cpu {100 * cpu:.0f}% · peak mem {mem:.1f} GB", flush=True)
@@ -600,6 +649,17 @@ class Max:
                 continue
             heard_name, rest = find_wake_word(text)
             awake = started < self.awake_until  # judged by when you *started* talking
+
+            nap = parse_nap(text) if (heard_name or awake or self.asleep) else None
+            if nap is not None and (heard_name or awake):
+                print(f"🧑 You: {text}")
+                if nap == 0:
+                    self.say("Sure. For how long? Say something like: Max, sleep for thirty minutes.")
+                    self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                else:
+                    self.nap(nap)
+                    self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
 
             if self.asleep:
                 if heard_name:

@@ -107,6 +107,7 @@ class Body:
         self.tracking = self.eyes is not None
         # Voice direction (mic array), polled by one thread: the only reader of the USB DoA.
         self.doa = None                      # latest (angle_rad, speech_detected) or None
+        self.mic_off = False                 # during a nap: no direction-of-arrival polling
         self.speaking_until = 0.0            # time.time() until which Max himself is talking
         self.engaged = lambda: False         # set by main: True while in a conversation
         self._get_doa = None
@@ -132,6 +133,9 @@ class Body:
         """Poll the mic array's direction of arrival (~10 Hz) and look toward a voice when no face is seen."""
         while True:
             time.sleep(0.1)
+            if self.mic_off:                 # napping: don't even read the mic array
+                self.doa = None
+                continue
             try:
                 self.doa = self._get_doa()
                 if self.doa is not None:
