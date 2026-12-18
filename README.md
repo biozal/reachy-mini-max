@@ -69,6 +69,8 @@ carry over to other setups.
 | `max/self_status.py` | The `system_status` and `about_myself` tools. |
 | `max/naptime.py` | Understands "sleep for 10 minutes" / "until 3 pm" for naps. |
 | `max/mic.py` | Mutes the mic array in hardware during naps (and unmutes it at startup if a nap was cut short). |
+| `max/diag.py` | Local diagnostics server for the Max Monitor app (status, camera with overlays, log, memory, nap/wake). |
+| `apps/MaxMonitor/` | The SwiftUI Max Monitor app. |
 | `max/songs.py` | Bee-boop song synthesizer and songbook. |
 | `max/config.py` | All the settings. |
 | `max/profile_example.py` | Template for your private `max/profile.py`. |
@@ -119,6 +121,28 @@ ever goes quiet, that line shows why. Each reply also logs where the time went:
 
 `run_max.sh` refuses to start a second Max (two copies fight over the motors and shake the
 robot). To stop him, press Ctrl-C, or `pkill -INT -f "^python -m max\.main"`.
+
+## Max Monitor (diagnostics app)
+
+A small macOS app that shows what's going on inside Max while he runs:
+
+- **Live**: what his camera sees, with what he detected drawn on it (faces he's following, bodies,
+  who he recognized, "can't tell yet" faces), optionally brightened the way his face finders see
+  it; plus his state, mic level, voice direction and voice ID, last look, reply timings, CPU and
+  memory, and **Nap** / **Wake** buttons.
+- **Log**: everything Max prints, live, with search and filters (conversation, who, memory,
+  health, problems).
+- **Memory**: the facts he knows (searchable by meaning) and the conversation log.
+
+```sh
+apps/MaxMonitor/build_app.sh --install      # builds MaxMonitor.app into ~/Applications (needs Xcode)
+open ~/Applications/MaxMonitor.app
+```
+
+The app gets everything from a small diagnostics server inside Max (`max/diag.py`), reachable
+only from this Mac (127.0.0.1) and only with the token Max writes to `~/.max_diag_token`
+(readable by you alone). The app never opens the camera or microphone itself. Turn the server
+off with `DIAG_ENABLED = False`.
 
 ## Talking to Max
 

@@ -189,6 +189,9 @@ class Max:
             from .learning import learn_async
             learn_async(question, " ".join(spoken), seen, max_before)
         stt = getattr(self, "t_stt", 0) or 0
+        self.diag_timing = {"whisper": round(stt, 2), "first_words": round(t_brain or 0, 2),
+                            "first_sound": round(t_first or 0, 2), "total": round(time.time() - t0, 2),
+                            "t": time.time()}
         print(f"   (whisper {stt:.1f}s · first words {t_brain or 0:.1f}s · first sound {t_first or 0:.1f}s · total {time.time() - t0:.1f}s)")
         self._finish_speaking()
         self.body.neutral()
@@ -206,6 +209,7 @@ class Max:
                  f"I'll be back at {time.strftime('%-I:%M', time.localtime(end))}. Shh.")
         self._play(chirp("sleep")); self._finish_speaking()
         self._wake_now = False
+        self.nap_until = end
         self.body.mic_off = True
         self._audio_off()
         if self.eyes is not None and hasattr(self.eyes, "camera_off"):
@@ -223,6 +227,7 @@ class Max:
                 self.eyes.camera_on()
             self._audio_on()
             self.body.mic_off = False
+            self.nap_until = None
             self.asleep = False
             self.body.wake()
             time.sleep(1.5)
@@ -325,6 +330,7 @@ class Max:
         best = max(looks, key=lambda l: (bool(l and l[0]["name"]), bool(l and not l[0].get("unsure")), bool(l)),
                    default=[])
         names = [p["name"] or (f"? ({p['why']})" if p.get("unsure") else "?") for p in best]
+        self.diag_sees = {"names": names, "t": time.time()}
         print(f"   👀 sees: {', '.join(names) if names else 'no one'}")
         return describe(best) + ("\n" + voice_note if voice_note else "")
 
@@ -353,6 +359,7 @@ class Max:
         from .voices import describe
         t = time.time()
         name, score = self.voices.identify(audio)
+        self.diag_voice = {"name": name, "score": round(float(score), 2), "t": time.time()}
         print(f"   🗣  sounds like: {name or 'someone unknown'} (score {score:.2f}, {1000 * (time.time() - t):.0f} ms)")
         self._heard = (audio, self.voices.closest(audio) if name is None else (name, score))
         return describe(name, score, True)
@@ -629,6 +636,14 @@ class Max:
                 cpu = (cpu_s - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[0]) / max(
                     1e-6, time.time() - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[1])
                 self._cpu_last = (cpu_s, time.time())
+                try:
+                    import psutil
+                    rss = psutil.Process().memory_info().rss / 2**30
+                except Exception:
+                    rss = None
+                self.diag_health = {"mic_rate": round(h["rate"]), "mic_peak": round(h["peak"], 3),
+                                    "speech": round(h["vad"], 2), "cpu": round(100 * cpu), "peak_mem_gb": round(mem, 2),
+                                    "mem_gb": None if rss is None else round(rss, 2), "t": time.time()}
                 print(f"   [health {time.strftime('%H:%M:%S')}] {self.state} for {time.time() - self.state_t:.0f}s · "
                       + ("mic OFF · " if napping else f"mic {h['rate'] / 1000:.1f}k/s peak {h['peak']:.3f} speech {h['vad']:.2f} · ") +
                       f"face {'never' if face is None else f'{face:.0f}s ago'}{cam} head yaw {b._yaw:+.0f}° "
@@ -643,7 +658,12 @@ class Max:
         import threading
         self._set_state("starting")
         self._nap_request: float | None = None
+        self._wake_now = False
+        self.nap_until = None
         self._nap_signals()
+        if getattr(config, "DIAG_ENABLED", False):
+            from . import diag
+            diag.serve(self, config.DIAG_PORT)
         from . import mic
         mic.ensure_unmuted()
         threading.Thread(target=self._health_loop, daemon=True).start()
@@ -798,6 +818,9 @@ def _own_media(mini: ReachyMini) -> None:
 
 def main() -> None:
     """Entry point: claim the robot's media for this process, start Max, clean up on Ctrl-C."""
+    if getattr(config, "DIAG_ENABLED", False):
+        from .diag import LogBuffer
+        LogBuffer.install()               # keep the log for the MaxMonitor app
     _skip_sdk_camera()
     if config.REQUIRE_ROBOT_SPEAKER:
         check_robot_speaker()

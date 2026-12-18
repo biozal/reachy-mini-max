@@ -48,6 +48,24 @@ user says "stop Max", stop any restart that's in progress too, or it will start 
 - `👀 sees:`, `voice ~Name 0.xx`, `🧠 + / ~ / -` (memory changes), `🙋 asked` (get-to-know),
   `🗣 learned a little more of X's voice`, `💤` / `☀️` (naps).
 
+## Max Monitor and the diagnostics server
+
+`max/diag.py` tees everything Max prints into a 5,000-line buffer and serves, on 127.0.0.1:8765
+with a bearer token from `~/.max_diag_token` (mode 600): `/status`, `/frame.jpg[?enhanced=1]`
+(overlays drawn from `eyes.track_overlay` / `eyes.look_overlay`; 204 when the camera is off),
+`/log?since=N`, `/memory/facts?q=`, `/memory/conversations?days=`, and `POST /nap?minutes=`,
+`POST /wake`. Quick check without the app:
+
+```sh
+T=$(cat ~/.max_diag_token); curl -s -H "Authorization: Bearer $T" http://127.0.0.1:8765/status
+```
+
+The app (`apps/MaxMonitor`, SwiftUI, Swift package) builds with `apps/MaxMonitor/build_app.sh`
+(`--install` copies it to ~/Applications). SwiftUI's macros need Xcode's toolchain; the script
+sets `DEVELOPER_DIR` to /Applications/Xcode.app itself. When you add a field to `/status`, add
+it (optional) to `MaxStatus` in `Models.swift` too. Keep the server read-only apart from nap/wake:
+nothing in it may switch the mic or camera on, or change memory.
+
 ## Tests
 
 ```sh

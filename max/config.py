@@ -171,4 +171,6 @@ VOICE_ID = True               # recognise known voices, on-device (prints in dat
 FOLLOW_VOICE = True           # when he can't see you, his head follows your voice (mic array direction)
 FOLLOW_FACES = True           # Max's head follows the face in front of him (his own camera code, no leak)
 FACE_TRACKING = False         # daemon head tracking: off, its camera feed leaks ~60 MB/s in reachy-mini 1.16
+DIAG_ENABLED = True           # local diagnostics server for the MaxMonitor app (127.0.0.1 only, token)
+DIAG_PORT = 8765
 REQUIRE_ROBOT_SPEAKER = True  # never fall back to the Mac's speakers

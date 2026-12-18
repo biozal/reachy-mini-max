@@ -54,6 +54,8 @@ antennas, face following, voice-direction following, gestures and thinking beeps
 | `max/curiosity.py` | Get-to-know questions |
 | `max/naptime.py`, `max/mic.py` | Parsing nap requests; hardware mic mute |
 | `max/songs.py` | Bee-boop songs |
+| `max/diag.py` | Diagnostics server for the Max Monitor app (127.0.0.1:8765, token in `~/.max_diag_token`) |
+| `apps/MaxMonitor/` | SwiftUI diagnostics app (Live camera + status, Log, Memory); `build_app.sh --install` |
 | `max/config.py` | Every setting |
 | `max/profile.py` | The owner's private details (git-ignored; template `profile_example.py`) |
 | `knowledge/` | Persona, style examples, pop-culture packs, interview and get-to-know questions |

@@ -259,6 +259,9 @@ class Eyes:
             except Exception as e:
                 print(f"[faces] Vision: {e}")
                 faces, bodies = [], []
+            self.track_overlay = {"t": t, "faces": [(v["x"] / w, v["y"] / h, v["w"] / w, v["h"] / h, v.get("yaw"))
+                                                    for v in faces],
+                                  "bodies": [(v["x"] / w, v["y"] / h, v["w"] / w, v["h"] / h) for v in bodies]}
             if faces:
                 d = faces[0]
                 self.last_face_t = time.time()       # a real face (not just a body) was in view
@@ -272,6 +275,9 @@ class Eyes:
                 h, w = g.shape[:2]
                 self._det.setInputSize((w, h))
                 _, dets = self._det.detect(g)
+            self.track_overlay = {"t": t, "bodies": [], "faces": [
+                (float(d[0]) / w, float(d[1]) / h, float(d[2]) / w, float(d[3]) / h, None)
+                for d in (dets if dets is not None else [])]}
             if dets is not None and len(dets):
                 d = max(dets, key=lambda d: d[2] * d[3])
                 out = ((d[0] + d[2] / 2) / w, (d[1] + d[3] / 2) / h)
@@ -349,7 +355,10 @@ class Eyes:
             people.append({"name": name, "score": round(score, 2),
                            "size": float(d[2] / f.shape[1]), "x": float((d[0] + d[2] / 2) / f.shape[1]),
                            "unsure": name is None and (turned or small),
-                           "why": "turned away" if turned else "too far away" if small else ""})
+                           "why": "turned away" if turned else "too far away" if small else "",
+                           "box": (float(d[0]) / f.shape[1], float(d[1]) / f.shape[0],
+                                   float(d[2]) / f.shape[1], float(d[3]) / f.shape[0])})
+        self.look_overlay = {"t": time.time(), "people": people}   # for the diagnostics app
         return people
 
     # --- learning faces ----------------------------------------------------------
