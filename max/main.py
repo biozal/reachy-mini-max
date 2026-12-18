@@ -240,10 +240,30 @@ class Max:
         if self.eyes is None:
             return voice_note
         looks = [l for l in looks if l is not None]
-        best = max(looks, key=lambda l: (bool(l and l[0]["name"]), bool(l)), default=[])
-        names = [p["name"] or "?" for p in best]
+        # A recognised face beats a clear unknown one, which beats a sideways/far one, which beats none.
+        best = max(looks, key=lambda l: (bool(l and l[0]["name"]), bool(l and not l[0].get("unsure")), bool(l)),
+                   default=[])
+        names = [p["name"] or (f"? ({p['why']})" if p.get("unsure") else "?") for p in best]
         print(f"   👀 sees: {', '.join(names) if names else 'no one'}")
         return describe(best) + ("\n" + voice_note if voice_note else "")
+
+    def _carry_over(self, seen: str) -> str:
+        """Keep knowing who we're talking to between turns.
+
+        A short reply ("Okay.") is too brief for voice ID, and in a dark room the camera often
+        finds a face it can't name, so a single turn can carry no identity at all. If someone was
+        recognised in the last CARRY_OVER seconds and this turn names nobody, it's still them."""
+        from .learning import _confirmed, speaker_from
+        now = time.time()
+        if _confirmed(seen):
+            self._last_speaker = (speaker_from(seen), now)
+            return seen
+        name, t = getattr(self, "_last_speaker", (None, 0.0))
+        if name and now - t < getattr(config, "CARRY_OVER_SECONDS", 120):
+            print(f"   🔁 still talking with {name} (recognised {now - t:.0f}s ago)")
+            self._last_speaker = (name, now)
+            return f"[Conversation: you recognised {name} {now - t:.0f} seconds ago in this conversation; it is still {name} talking.]"
+        return seen
 
     def _hear_who(self, audio) -> str:
         """Voice note for the brain: whose voice is this?"""
@@ -370,8 +390,16 @@ class Max:
         if name is None:
             self.say("Whose face is it? Say something like: Max, learn this face, this is Sam.")
             return
-        self.say(f"Okay {name}! Look right at me and hold still for a few seconds.")
-        n = self.eyes.enroll(name)
+        # Several angles, not just straight on: a turned head otherwise looks like a stranger.
+        n = 0
+        for prompt, secs in ((f"Okay {name}! Look right at me for a few seconds.", 4.0),
+                             ("Now turn your head a little to your left.", 3.0),
+                             ("And a little to your right.", 3.0),
+                             ("Now tilt your chin up a bit, like you're looking over me.", 3.0)):
+            self.say(prompt)
+            got = self.eyes.enroll(name, seconds=secs)
+            print(f"   👀 {got} views: {prompt}")
+            n += got
         print(f"   👀 learned {n} views of {name}")
         if n >= 3:
             self._play(chirp("wake"))
@@ -403,11 +431,17 @@ class Max:
                 b = self.body
                 face = time.monotonic() - b._face_seen if b._face_seen else None
                 mem = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30
+                cam = "" if self.eyes is None or getattr(self.eyes, "camera_awake", True) else " (camera resting)"
+                ru = resource.getrusage(resource.RUSAGE_SELF)
+                cpu_s = ru.ru_utime + ru.ru_stime
+                cpu = (cpu_s - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[0]) / max(
+                    1e-6, time.time() - getattr(self, "_cpu_last", (cpu_s, time.time() - 1))[1])
+                self._cpu_last = (cpu_s, time.time())
                 print(f"   [health {time.strftime('%H:%M:%S')}] {self.state} for {time.time() - self.state_t:.0f}s · "
                       f"mic {h['rate'] / 1000:.1f}k/s peak {h['peak']:.3f} speech {h['vad']:.2f} · "
-                      f"face {'never' if face is None else f'{face:.0f}s ago'} head yaw {b._yaw:+.0f}° "
+                      f"face {'never' if face is None else f'{face:.0f}s ago'}{cam} head yaw {b._yaw:+.0f}° "
                       f"voice {'?' if not b.doa else f'{math.degrees(math.pi / 2 - b.doa[0]):+.0f}°'} · "
-                      f"peak mem {mem:.1f} GB", flush=True)
+                      f"cpu {100 * cpu:.0f}% · peak mem {mem:.1f} GB", flush=True)
             except Exception as e:
                 print(f"   [health] {e}", flush=True)
 
@@ -516,7 +550,7 @@ class Max:
                 self._play(chirp("wake"))
                 self.say(random.choice(["Yes?", "I'm listening!", "Beep! What's up?", "Hi! How can I help?"]))
             else:
-                self.answer(text, name_heard=heard_name, seen=self._who(looks, self._hear_who(audio)))
+                self.answer(text, name_heard=heard_name, seen=self._carry_over(self._who(looks, self._hear_who(audio))))
             self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
 
 

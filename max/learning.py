@@ -78,7 +78,8 @@ def _decide(prompt: str) -> dict:
 
 def speaker_from(seen: str) -> str:
     """Who is talking, from the [Camera: ...] / [Voice: ...] notes (voice wins: it's the talker)."""
-    m = re.search(r"\[Voice: the speaker sounds like ([^.\]]+)", seen or "")
+    m = re.search(r"\[Voice: the speaker sounds like ([^.\]]+)", seen or "") or \
+        re.search(r"\[Conversation: you recognised (.+?) \d+ seconds ago", seen or "")
     if not m:
         m = re.search(r"\[Camera: the person in front of you is (?!someone)([^.\]]+)", seen or "")
     if m:
@@ -89,7 +90,8 @@ def speaker_from(seen: str) -> str:
 
 def _confirmed(seen: str) -> bool:
     """Did the camera or voice note actually name the speaker?"""
-    return bool(re.search(r"\[Voice: the speaker sounds like |\[Camera: the person in front of you is (?!someone)", seen or ""))
+    return bool(re.search(r"\[Voice: the speaker sounds like |\[Camera: the person in front of you is (?!someone)"
+                          r"|\[Conversation: you recognised ", seen or ""))
 
 
 def learn(user_text: str, max_reply: str, seen: str = "") -> dict | None:

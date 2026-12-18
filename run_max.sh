@@ -4,6 +4,12 @@
 cd "$(dirname "$0")"
 source .venv/bin/activate
 
+# Two Maxes at once fight over the motors (he shakes), the camera and the mic. Never start a second.
+if pgrep -f "python -m max.main" >/dev/null; then
+  echo "Max is already running (pid $(pgrep -f 'python -m max.main' | tr '\n' ' ')). Stop him first." >&2
+  exit 1
+fi
+
 if ! curl -s -m 1 http://localhost:1234/v1/models >/dev/null; then
   echo "Starting LM Studio server…"
   ~/.lmstudio/bin/lms server start >/dev/null 2>&1

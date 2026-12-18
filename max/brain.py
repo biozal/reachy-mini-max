@@ -140,7 +140,8 @@ class Brain:
         level = {"full": "full sarcasm and wit", "medium": "sarcastic, one notch gentler than full",
                  "light": "only a light, friendly touch of teasing",
                  "none": "no sarcasm, just warm and helpful"}
-        if f"sounds like {owner}." in seen or f"person in front of you is {owner}." in seen:
+        if (f"sounds like {owner}." in seen or f"person in front of you is {owner}." in seen
+                or f"it is still {owner} talking" in seen):
             return f"[Tone: this is {owner}: {level[config.SASS_OWNER]}.]\n"
         # Someone else positively recognised, or an unknown face at the camera. (An unknown
         # voice alone doesn't count: voice ID misses the owner too often.)

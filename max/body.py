@@ -26,6 +26,8 @@ TRACK_GAIN = 0.6        # fraction of the error corrected per camera look (avoid
 DEADBAND = 2.5          # degrees: ignore tiny offsets so Max doesn't jitter
 LOST_AFTER = 3.0        # seconds without a face before easing back to centre
 CAMERA_LAG = 0.12       # seconds between a frame being taken and us seeing it
+IDLE_AFTER = 10         # seconds without a face before tracking slows to TRACK_IDLE_HZ
+CAMERA_REST_AFTER = 60  # seconds without a face or speech before the camera stream stops
 FACE_PRIORITY = 1.5     # seconds: a face seen this recently beats the voice direction
 VOICE_HOLD = 8.0        # seconds to keep looking toward a voice after it stops
 VOICE_MOVE_MIN = 8.0    # degrees: smaller changes in voice direction are ignored (DoA is noisy)
@@ -93,6 +95,7 @@ class Body:
         self._history: deque = deque(maxlen=60)     # (time, yaw, pitch) actually commanded
         self._paused = True
         self._face_seen = 0.0
+        self._speech_heard = time.monotonic()  # last time someone (not Max) was heard speaking
         self._voice_hold = 0.0
         self._wiggle_id = 0
         self.tracking = self.eyes is not None
@@ -127,6 +130,10 @@ class Body:
                 self.doa = self._get_doa()
                 if self.doa is not None:
                     self._doa_log.append((time.time(), self.doa[0], self.doa[1]))
+                    if self.doa[1] and time.time() > self.speaking_until + 0.4:   # someone (not Max) talking
+                        self._speech_heard = time.monotonic()
+                        if self.eyes is not None and hasattr(self.eyes, "wake_camera") and not self.eyes.camera_awake:
+                            self.eyes.wake_camera()
             except Exception as e:
                 print(f"[voice tracking] {e}")
                 time.sleep(2)
@@ -181,9 +188,21 @@ class Body:
         return best
 
     def _track_loop(self) -> None:
-        """Find the biggest face ~10 times a second and aim the head at it; drift back to centre if lost."""
+        """Find the biggest face ~10 times a second and aim the head at it; drift back to centre if lost.
+
+        When nobody has been seen for IDLE_AFTER seconds it only checks TRACK_IDLE_HZ times a
+        second (a face walking up is still noticed within a fraction of a second)."""
+        idle_period = 1 / max(0.5, getattr(config, "TRACK_IDLE_HZ", 3))
         while True:
-            time.sleep(0.1)
+            now = time.monotonic()
+            idle = now - self._face_seen > IDLE_AFTER
+            time.sleep(idle_period if idle else 0.1)
+            if self.eyes is not None and hasattr(self.eyes, "sleep_camera"):
+                quiet = now - max(self._face_seen, self._speech_heard) > CAMERA_REST_AFTER
+                if quiet and self.eyes.camera_awake:
+                    self.eyes.sleep_camera()
+                if not self.eyes.camera_awake:
+                    continue                  # resting: speech (voice loop) wakes it
             if self._paused or not self.tracking:
                 continue
             try:
