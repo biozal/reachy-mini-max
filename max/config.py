@@ -148,6 +148,7 @@ TURN_TO_VOICE = True          # turn body toward whoever says "Max"
 FACE_ID = True                # recognise known faces with the camera, on-device (prints in data/max.db)
 CAMERA_INDEX = 0              # AVFoundation index of the Reachy Mini Camera
 CARRY_OVER_SECONDS = 120      # still the same person if recognised this recently and nothing says otherwise
+ANTENNA_REST = True           # switch the antenna motors off while still (they buzz holding position)
 CAMERA_GSTREAMER = False       # read the camera with GStreamer at CAMERA_FPS (falls back to OpenCV)
 CAMERA_FPS = 15               # frames/s Max looks at (the camera itself always streams 60)
 TRACK_IDLE_HZ = 3             # face checks per second when nobody has been seen for a while

@@ -27,6 +27,8 @@ DEADBAND = 2.5          # degrees: ignore tiny offsets so Max doesn't jitter
 LOST_AFTER = 3.0        # seconds without a face before easing back to centre
 CAMERA_LAG = 0.12       # seconds between a frame being taken and us seeing it
 IDLE_AFTER = 10         # seconds without a face before tracking slows to TRACK_IDLE_HZ
+ANTENNAS = ["right_antenna", "left_antenna"]
+ANTENNA_REST_AFTER = 1.5  # seconds settled at rest before the antenna motors are switched off
 CAMERA_REST_AFTER = 60  # seconds without a face or speech before the camera stream stops
 FACE_PRIORITY = 1.5     # seconds: a face seen this recently beats the voice direction
 VOICE_HOLD = 8.0        # seconds to keep looking toward a voice after it stops
@@ -98,6 +100,10 @@ class Body:
         self._speech_heard = time.monotonic()  # last time someone (not Max) was heard speaking
         self._voice_hold = 0.0
         self._wiggle_id = 0
+        # Antenna servos "hunt" (buzz +-4 encoder steps ~35x a second) when holding still, so
+        # they're switched off while resting and back on whenever they need to move.
+        self._ant_on = True
+        self._ant_still_since: float | None = None
         self.tracking = self.eyes is not None
         # Voice direction (mic array), polled by one thread: the only reader of the USB DoA.
         self.doa = None                      # latest (angle_rad, speech_detected) or None
@@ -169,6 +175,15 @@ class Body:
             self._pitch = _approach(self._pitch, self.look_pitch + self.g_pitch, dt, 0.18, 120)
             self._roll = _approach(self._roll, self.g_roll, dt, 0.15, 120)
             self._ant = [_approach(c, t, dt, 0.06, 12) for c, t in zip(self._ant, self.antennas)]
+            if getattr(config, "ANTENNA_REST", True):
+                resting = all(abs(v) < 0.01 for v in (*self.antennas, *self._ant))
+                if not resting:
+                    self._ant_still_since = None
+                    self._antenna_power(True)
+                elif self._ant_still_since is None:
+                    self._ant_still_since = now
+                elif now - self._ant_still_since > ANTENNA_REST_AFTER:
+                    self._antenna_power(False)
             self._history.append((now, self._yaw, self._pitch - self.g_pitch))
             try:
                 self.mini.set_target(head=create_head_pose(roll=self._roll, pitch=self._pitch,
@@ -177,6 +192,16 @@ class Body:
             except Exception as e:  # motion is cosmetic; never crash the chat
                 print(f"[body] {e}")
                 time.sleep(1)
+
+    def _antenna_power(self, on: bool) -> None:
+        """Switch the antenna motors on or off (only when that changes)."""
+        if on == self._ant_on:
+            return
+        try:
+            (self.mini.enable_motors if on else self.mini.disable_motors)(ids=ANTENNAS)
+            self._ant_on = on
+        except Exception as e:
+            print(f"[body] antennas {'on' if on else 'off'}: {e}")
 
     def _pose_at(self, t: float) -> tuple[float, float]:
         """Head yaw/pitch (degrees, without gesture tilt) at monotonic time t."""
@@ -294,6 +319,8 @@ class Body:
         def run():
             with self._lock:
                 try:
+                    self._antenna_power(True)       # sleep/wake moves the antennas too
+                    self._ant_still_since = None
                     fn()
                 except Exception as e:
                     print(f"[body] {e}")
