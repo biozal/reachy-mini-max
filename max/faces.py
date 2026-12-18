@@ -71,6 +71,7 @@ class Eyes:
         self._luts: dict[float, np.ndarray] = {}
         self.known: dict[str, list[np.ndarray]] = self._load()
         if not (config.CAMERA_GSTREAMER and self._start_gst()):
+            self._cap_lock = threading.Lock()
             self._cap = cv2.VideoCapture(camera_index, cv2.CAP_AVFOUNDATION)
             if not self._cap.isOpened():
                 raise RuntimeError("couldn't open the Reachy Mini Camera")
@@ -126,20 +127,33 @@ class Eyes:
     # Camera OFF (naps): the device itself is released, so nothing is captured at all and the
     # camera's light goes out. Only camera_on() brings it back; speech can't wake it.
     def camera_off(self) -> None:
+        """Release the camera device. Called from the main thread: AVFoundation objects made on a
+        background thread without an autorelease pool are never freed (~8 MB/s leak)."""
         self._off = True
         if self._gst is not None:
             self._gst.set_state(self._Gst.State.NULL)
             self._awake = False
-        # (the OpenCV reader releases the device itself, in its own thread)
+        else:
+            with self._cap_lock:                 # the reader thread isn't mid-read
+                if self._cap is not None:
+                    self._cap.release()
+                    self._cap = None
         with self._lock:
             self._frame = None
         print("   📷 camera off", flush=True)
 
     def camera_on(self) -> None:
-        self._off = False
         if self._gst is not None:
             self._awake = True
             self._gst.set_state(self._Gst.State.PLAYING)
+        else:
+            with self._cap_lock:
+                cap = cv2.VideoCapture(self._camera_index, cv2.CAP_AVFOUNDATION)
+                if cap.isOpened():
+                    self._cap = cap
+                else:
+                    print("   ⚠️  camera didn't reopen", flush=True)
+        self._off = False
         print("   📷 camera on", flush=True)
 
     def sleep_camera(self) -> None:
@@ -192,20 +206,19 @@ class Eyes:
 
     def _grab_loop(self) -> None:
         """Keep the newest camera frame (shrunk to WORK_WIDTH) in memory (OpenCV fallback)."""
+        try:
+            from objc import autorelease_pool     # frees AVFoundation's per-frame objects
+        except ImportError:
+            import contextlib
+            autorelease_pool = contextlib.nullcontext
         while True:
-            if getattr(self, "_off", False):          # switched off: let go of the device
-                if self._cap is not None:
-                    self._cap.release()
-                    self._cap = None
+            if getattr(self, "_off", False) or self._cap is None:   # napping (camera_off/on own it)
                 time.sleep(0.2)
                 continue
-            if self._cap is None:                     # back on: open it again
-                cap = cv2.VideoCapture(self._camera_index, cv2.CAP_AVFOUNDATION)
-                if not cap.isOpened():
-                    time.sleep(1)
+            with self._cap_lock, autorelease_pool():
+                if self._cap is None:
                     continue
-                self._cap = cap
-            ok, f = self._cap.read()
+                ok, f = self._cap.read()
             if ok:
                 h, w = f.shape[:2]
                 if w > WORK_WIDTH:

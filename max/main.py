@@ -201,15 +201,13 @@ class Max:
         polled, the camera device is released), so he can't be woken by voice: the nap ends on
         time, or early with scripts/wake_max.sh. Reminders and timers still go off.
         """
-        import signal
         end = time.time() + seconds
         self.say(f"Okay. Mic and camera off for {say_length(seconds)}. "
                  f"I'll be back at {time.strftime('%-I:%M', time.localtime(end))}. Shh.")
         self._play(chirp("sleep")); self._finish_speaking()
         self._wake_now = False
-        signal.signal(signal.SIGUSR1, lambda *_: setattr(self, "_wake_now", True))
         self.body.mic_off = True
-        self.media.stop_recording()
+        self._audio_off()
         if self.eyes is not None and hasattr(self.eyes, "camera_off"):
             self.eyes.camera_off()
         self.body.sleep()
@@ -218,12 +216,12 @@ class Max:
         try:
             while time.time() < end and not self._wake_now:
                 time.sleep(1)
-                if reminders.has_due():
-                    self.announce_due()        # the speaker still works; the mic stays off
+                if reminders.has_due():        # the speaker still works; the mic stays muted
+                    self.announce_due()
         finally:
             if self.eyes is not None and hasattr(self.eyes, "camera_on"):
                 self.eyes.camera_on()
-            self.media.start_recording()
+            self._audio_on()
             self.body.mic_off = False
             self.asleep = False
             self.body.wake()
@@ -231,6 +229,41 @@ class Max:
             self.ears.flush()
         print("   ☀️  nap over: mic and camera on", flush=True)
         self.say("Yawn! I'm back. Mic and camera are on.")
+
+    # Mic off = the mic array's own gain to 0 (max/mic.py). The audio pipeline is never stopped:
+    # the SDK runs mic and speaker in ONE pipeline, and restarting it left Max deaf and leaking.
+    def _audio_off(self) -> None:
+        from . import mic
+        try:
+            ok = mic.mute()
+        except Exception as e:
+            ok = False
+            print(f"   [mic] mute failed: {e}", flush=True)
+        print("   🎙  mic muted (hardware)" if ok else "   ⚠️  couldn't mute the mic in hardware; ignoring it instead",
+              flush=True)
+
+    def _audio_on(self) -> None:
+        from . import mic
+        try:
+            if not mic.unmute():
+                print("   ⚠️  mic unmute didn't take; check scripts/wake_max.sh / restart", flush=True)
+        except Exception as e:
+            print(f"   [mic] unmute failed: {e}", flush=True)
+        time.sleep(0.2)
+        self.ears.flush()
+
+    def _nap_signals(self) -> None:
+        """SIGUSR1 ends a nap early (scripts/wake_max.sh); SIGUSR2 asks for one
+        (scripts/nap_max.sh writes the length to data/nap_request first)."""
+        import signal
+
+        def nap_request(*_):
+            try:
+                self._nap_request = float((config.ROOT / "data" / "nap_request").read_text().strip())
+            except Exception:
+                self._nap_request = 600.0
+        signal.signal(signal.SIGUSR1, lambda *_: setattr(self, "_wake_now", True))
+        signal.signal(signal.SIGUSR2, nap_request)
 
     # --- reminders ---------------------------------------------------------------
     def _due(self) -> bool:
@@ -609,6 +642,10 @@ class Max:
         """Main loop: listen, transcribe, check the wake word, handle commands or answer."""
         import threading
         self._set_state("starting")
+        self._nap_request: float | None = None
+        self._nap_signals()
+        from . import mic
+        mic.ensure_unmuted()
         threading.Thread(target=self._health_loop, daemon=True).start()
         self.mini.enable_wobbling()
         if config.FACE_TRACKING:
@@ -635,8 +672,13 @@ class Max:
                 self._look_async(looks)
 
             self._set_state("listening")
-            audio = self.ears.listen(on_speech_start=on_start, should_stop=self._due)
+            audio = self.ears.listen(on_speech_start=on_start,
+                                     should_stop=lambda: self._due() or self._nap_request is not None)
             if audio is None:
+                if self._nap_request is not None:
+                    seconds, self._nap_request = self._nap_request, None
+                    self.nap(max(10.0, min(12 * 3600.0, seconds)))
+                    continue
                 self.announce_due()
                 continue
             self._look_async(looks)  # look again at the end, while Whisper works
