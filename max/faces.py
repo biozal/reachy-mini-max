@@ -2,7 +2,7 @@
 
 Camera frames come straight from the Reachy Mini Camera (AVFoundation). Faces are found with
 YuNet and compared with SFace embeddings (both OpenCV Zoo models, in models/). Known faces are
-stored only as numeric embeddings in data/faces.npz — no photos are kept.
+stored only as numeric embeddings in data/max.db (max/memory.py) — no photos are kept.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from . import config
 ROOT = Path(__file__).resolve().parent.parent
 DETECTOR = ROOT / "models" / "face_detection_yunet_2023mar.onnx"
 RECOGNIZER = ROOT / "models" / "face_recognition_sface_2021dec.onnx"
-DB = ROOT / "data" / "faces.npz"
+OLD_NPZ = ROOT / "data" / "faces.npz"   # pre-database storage, imported once
 MATCH = 0.40        # cosine similarity needed to call it a match (SFace's own cut-off is 0.363)
 WORK_WIDTH = 960    # frames are shrunk to this width before detection (fast, still plenty)
 
@@ -171,16 +171,16 @@ class Eyes:
         return True
 
     def _load(self) -> dict[str, list[np.ndarray]]:
-        """Read known faces from data/faces.npz."""
-        if not DB.exists():
-            return {}
-        data = np.load(DB)
-        return {k: list(data[k]) for k in data.files}
+        """Known faces from Max's memory database (importing an old data/faces.npz once)."""
+        from .memory import get_memory
+        mem = get_memory()
+        mem.import_npz("face", OLD_NPZ)
+        return mem.load_prints("face")
 
     def _save(self) -> None:
-        """Write known faces to data/faces.npz."""
-        DB.parent.mkdir(exist_ok=True)
-        np.savez(DB, **{k: np.stack(v) for k, v in self.known.items() if v})
+        """Store known faces in Max's memory database."""
+        from .memory import get_memory
+        get_memory().save_prints("face", {k: v for k, v in self.known.items() if v})
 
 
 def describe(people: list[dict]) -> str:

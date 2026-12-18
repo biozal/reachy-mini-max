@@ -64,11 +64,30 @@ class Brain:
         threading.Thread(target=run, daemon=True).start()
 
     def _system(self) -> str:
-        """System prompt: personality + long-term memory from Hermes + live team summary."""
+        """System prompt: personality + pinned facts from long-term memory + live team summary."""
         from .sports import summary
-        mem = hermes_link.memory_text() if config.HERMES_ENABLED else ""
-        mem = f"\n\nThings you remember about {config.OWNER} (long-term memory):\n{mem}" if mem else ""
+        try:
+            from .memory import get_memory
+            facts = get_memory().pinned()
+        except Exception as e:                     # no database: fall back to the profile text
+            print(f"[memory] unavailable ({e}); using max/profile.py facts", flush=True)
+            facts = [ln.strip().lstrip("- ") for ln in config.ABOUT_OWNER.splitlines() if ln.strip()]
+        mem = "\n".join(f"- {f}" for f in facts)
+        mem = f"\n\nWhat you know about {config.OWNER} and the household (long-term memory):\n{mem}" if mem else ""
         return f"{config.PERSONALITY}{mem}\n\n{summary()}"
+
+    def _recall_note(self, user_text: str) -> str:
+        """[Memory: ...] note with the stored facts most related to this message ('' if none)."""
+        try:
+            from .memory import get_memory
+            hits = get_memory().search(user_text)
+        except Exception as e:
+            print(f"[memory] search failed: {e}", flush=True)
+            return ""
+        if hits:
+            print(f"   🧠 recalled: {'; '.join(h['text'][:50] for h in hits)}", flush=True)
+            return "[Memory: things you were told before that may be relevant: " + " | ".join(h["text"] for h in hits) + "]\n"
+        return ""
 
     def _deep(self, agent: str, request: str, user_text: str) -> Iterator[str]:
         """Let Hermes (or Codex) answer, speaking its reply sentence by sentence."""
@@ -124,7 +143,8 @@ class Brain:
                       "talk, TV, someone talking to another person), reply with only the word SILENT. "
                       "If it continues your conversation, answer normally.]\n" + user_text)
         now = datetime.now().strftime("%A, %B %-d, %Y at %-I:%M %p")
-        messages.append({"role": "user", "content": f"[Now: {now}]\n{seen + chr(10) if seen else ''}{prompt}"})
+        recalled = self._recall_note(user_text)
+        messages.append({"role": "user", "content": f"[Now: {now}]\n{seen + chr(10) if seen else ''}{recalled}{prompt}"})
         spoken: list[str] = []
 
         for _round in range(4):  # at most a few lookups per question

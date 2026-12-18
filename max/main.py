@@ -68,6 +68,16 @@ class Max:
         self.media.start_recording()
         self.media.start_playing()
         print("Loading ears…");   self.ears = Ears(self.media)
+        try:
+            from .memory import get_memory
+            mem = get_memory()
+            new = mem.sync_profile() + (mem.import_hermes() if config.HERMES_ENABLED else 0)
+            mem.reindex()
+            c = mem.count()
+            print(f"✓ Memory: {c['facts']} facts ({c['pinned']} pinned{f', {new} new' if new else ''}), "
+                  f"{c['people']} people, {c['face_prints']} face / {c['voice_prints']} voice prints")
+        except Exception as e:
+            print(f"[memory unavailable] {e}")
         self.brain = Brain()
         from .sports import start_background_updates
         start_background_updates(every_minutes=15)
@@ -141,11 +151,13 @@ class Max:
         t0 = time.time()
         print("🤖 Max: ", end="", flush=True)
         t_first = t_brain = None
+        spoken: list[str] = []
         try:
             first = True
             self._waiting_since = time.time()
             for sentence in self.brain.reply(question, name_heard=name_heard, seen=seen):
                 self._waiting_since = None
+                spoken.append(sentence)
                 if first:
                     self.body.neutral()
                     first = False
@@ -159,6 +171,9 @@ class Max:
             print(f"\n[brain error] {e}")
             self._play(self.voice.synthesize("Oops, my brain isn't responding. Is LM Studio running?"))
         self._waiting_since = None
+        if spoken:   # it was meant for Max: learn from it in the background
+            from .learning import learn_async
+            learn_async(question, " ".join(spoken), seen)
         stt = getattr(self, "t_stt", 0) or 0
         print(f"   (whisper {stt:.1f}s · first words {t_brain or 0:.1f}s · first sound {t_first or 0:.1f}s · total {time.time() - t0:.1f}s)")
         self._finish_speaking()

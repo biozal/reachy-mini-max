@@ -67,14 +67,20 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {"id_or_text": {"type": "string"}}, "required": ["id_or_text"]}}},
     {"type": "function", "function": {
         "name": "ask_hermes",
-        "description": "Hand the request to your deeper, smarter brain (Hermes). Use it when your owner asks you "
-                       "to REMEMBER something new about him for the long term, to recall past conversations, "
+        "description": "Hand the request to your deeper, smarter brain (Hermes). Use it "
                        "for planning, thorough multi-step research, writing something longer, careful "
                        "reasoning or math, or anything you're not confident about. It takes a while; it "
                        "answers directly. Don't use it for simple chat, weather, or team scores.",
         "parameters": {"type": "object", "properties": {
             "request": {"type": "string", "description": "The full request, with any needed context"}},
             "required": ["request"]}}},
+    {"type": "function", "function": {
+        "name": "recall",
+        "description": "Search your long-term memory for what you've been told about something. Use it when "
+                       "asked about past conversations or personal details that aren't in your notes.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "What to look for, e.g. 'Sam birthday'"}},
+            "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "read_webpage",
         "description": "Read the main text of a web page, e.g. a search result, when the snippet isn't enough.",
@@ -87,6 +93,7 @@ HOME_ALIASES = {"home", "here", "my home", "my house", "my location", "current l
 FILLERS = {"get_weather": "Let me check the weather!", "web_search": "Ooh, let me look that up!",
            "read_webpage": "Reading that now.",
            "team_update": "Ooh, let me check on the team!",
+           "recall": "Let me search my memory banks!",
            "ask_hermes": "Hmm, let me think about that one.", "ask_codex": "Okay, asking Codex!"}
 
 
@@ -165,6 +172,13 @@ def read_webpage(url: str) -> str:
     return text[:6000] or "Couldn't read that page."
 
 
+def recall(query: str) -> str:
+    """LLM tool: search Max's long-term memory."""
+    from .memory import get_memory
+    hits = get_memory().search(query, k=8, min_sim=0.45, include_pinned=True)
+    return json.dumps([h["text"] for h in hits]) if hits else "Nothing in memory about that."
+
+
 def run_tool(name: str, args_json: str) -> str:
     """Run a tool call from the LLM; errors come back as text for the LLM to handle."""
     from .sports import team_update
@@ -172,7 +186,8 @@ def run_tool(name: str, args_json: str) -> str:
     fn = {"get_weather": get_weather, "web_search": web_search, "read_webpage": read_webpage,
           "team_update": team_update, "set_reminder": reminders.set_reminder,
           "set_timer": reminders.set_timer, "list_reminders": reminders.list_reminders,
-          "cancel_reminder": reminders.cancel_reminder}.get(name)
+          "cancel_reminder": reminders.cancel_reminder,
+          "recall": recall}.get(name)
     if fn is None:
         return f"Unknown tool {name}"
     try:

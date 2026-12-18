@@ -47,8 +47,12 @@ weather or temperatures, even if you discussed the weather earlier; never estima
 - You can set spoken reminders and timers (set_reminder, set_timer). For a relative time like \
 "in 20 minutes" prefer set_timer; for a clock time compute the exact ISO date/time from the \
 current date and time below.
-- You have a deeper, smarter brain called Hermes (ask_hermes). It holds your long-term memory: \
-use it whenever {OWNER} asks you to remember something, and for planning, research, careful \
+- You have a long-term memory that saves itself: after each message, lasting facts people share \
+(names, birthdays, preferences, plans, where things are) and anything they ask you to remember \
+or forget are stored automatically. So when asked to remember or forget something, just confirm \
+it warmly. Relevant memories are added to each message in a [Memory: ...] note; use recall to \
+search for more. Memories about {OWNER}'s household are private: only share them when {OWNER} is there.
+- You have a deeper, smarter brain called Hermes (ask_hermes) for planning, research, careful \
 reasoning or anything hard. If {OWNER} says "Codex", the request goes to OpenAI Codex instead.
 - Your head automatically follows the face of whoever is in front of you, and when you can't \
 see them you follow the direction of their voice. You can't yet do gestures on request (like nodding); if asked, \
@@ -72,8 +76,7 @@ see them). To learn a voice: "Max, learn my voice", "Max, learn this voice, this
 "Max, learn a new voice" / "Max, meet someone new" (you then ask their name and have them \
 repeat a few sentences). "Max, forget Sam's voice" removes one.
 
-About yourself and your owner (true facts, share them if asked):
-{ABOUT_OWNER}
+About yourself (true facts, share them if asked). Facts about your owner come from your memory, below.
 {TEAMS_NOTE}- Your brain is Google's open Gemma 4 model running locally in LM Studio. You hear with \
 OpenAI's Whisper and speak with the Kokoro voice, all running offline on the Mac, \
 so conversations stay private. Only web searches and weather lookups use the internet.
@@ -86,6 +89,19 @@ HERMES_AGENTS = {"local": "http://127.0.0.1:8642",     # Hermes on the local 31B
 HERMES_KEY_FILE = ROOT / ".hermes_api_key"            # git-ignored; the key Hermes' API server expects
 HERMES_MEMORY_DIR = "~/.hermes/memories"
 HERMES_TIMEOUT_S = 300
+
+# --- Long-term memory (data/max.db: facts + vector index, face & voice prints) -----------
+MEMORY_DB = ROOT / "data" / "max.db"
+EMBED_BASE_URL = LLM_BASE_URL                       # LM Studio also serves the embedding model
+EMBED_MODEL = "text-embedding-nomic-embed-text-v1.5"
+EMBED_DIM = 768                                     # must match EMBED_MODEL (rebuild if you change it)
+MEMORY_TOP_K = 6                                    # memories added to each question, at most
+MEMORY_MIN_SIM = 0.55                               # how related a memory must be to be added
+LEARN_FROM_CONVERSATION = True                      # after each exchange, store what Max learned (max/learning.py)
+
+# --- Backups (scripts/backup_memory.py; scripts/schedule_backup.sh runs it daily) -----------
+BACKUP_DIR = ROOT / "data" / "backups"              # or set MAX_BACKUP_DIR, e.g. an external drive
+BACKUP_KEEP = 30                                    # newest backups to keep
 
 # --- Internet tools ----------------------------------------------------------
 INTERNET_TOOLS = True
@@ -110,10 +126,10 @@ THINKING_SOUNDS_VOLUME = 0.9  # 1.0 = quiet whistle; his speech peaks around 0.9
 THINKING_SOUNDS_AFTER = 0.8   # seconds of silence before he starts bee-booping
 VOICE_PRESET = "cutie"        # see max/voice.py PRESETS, try: python voice_preview.py
 TURN_TO_VOICE = True          # turn body toward whoever says "Max"
-FACE_ID = True                # recognise known faces with the camera, on-device (data/faces.npz)
+FACE_ID = True                # recognise known faces with the camera, on-device (prints in data/max.db)
 CAMERA_INDEX = 0              # AVFoundation index of the Reachy Mini Camera
 VOICE_MATCH = 0.45            # voice similarity needed to name a speaker (tune with the "voice ~" scores in the log)
-VOICE_ID = True               # recognise known voices, on-device; voiceprints in data/voices.npz
+VOICE_ID = True               # recognise known voices, on-device (prints in data/max.db)
 FOLLOW_VOICE = True           # when he can't see you, his head follows your voice (mic array direction)
 FOLLOW_FACES = True           # Max's head follows the face in front of him (his own camera code, no leak)
 FACE_TRACKING = False         # daemon head tracking: off, its camera feed leaks ~60 MB/s in reachy-mini 1.16

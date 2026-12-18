@@ -49,8 +49,10 @@ carry over to other setups.
 | `max/hermes_link.py` | Bridge to Hermes Agent's local OpenAI-compatible API. |
 | `max/voice.py` | Kokoro text-to-speech plus the robot effects; voice presets. |
 | `max/body.py` | One 30 Hz motion stream for head and antennas: face/voice following, gestures, thinking beeps. |
-| `max/faces.py` | Camera reader, face detection and recognition (`data/faces.npz`). |
-| `max/voices.py` | Voice recognition (`data/voices.npz`). |
+| `max/memory.py` | Long-term memory: SQLite + sqlite-vec database `data/max.db` (facts, people, face and voice prints). |
+| `max/learning.py` | After each exchange, decides what to add, update or delete in memory. |
+| `max/faces.py` | Camera reader, face detection and recognition (prints stored in `data/max.db`). |
+| `max/voices.py` | Voice recognition (prints stored in `data/max.db`). |
 | `max/songs.py` | Bee-boop song synthesizer and songbook. |
 | `max/config.py` | All the settings. |
 | `max/profile_example.py` | Template for your private `max/profile.py`. |
@@ -64,6 +66,7 @@ carry over to other setups.
 - [LM Studio](https://lmstudio.ai) with its `lms` command-line tool, and these models downloaded:
   - `google/gemma-4-26b-a4b-qat`: Max's fast brain (any tool-calling model works; set `LLM_MODEL`)
   - `google/gemma-4-31b-qat`: only if you use Hermes
+  - `text-embedding-nomic-embed-text-v1.5`: small (84 MB) embedding model for Max's memory search
 - Optional: [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed at `~/.local/bin/hermes`.
 
 ## Setup
@@ -103,7 +106,9 @@ voice direction and memory use. If he ever goes quiet, that line shows why.
 | "Max, what's the weather tomorrow?" | Weather at home (or "…in Chicago") |
 | "Max, how did my team do?" | Team summary, scores, schedule, news |
 | "Max, remind me at 6 pm to call Sam" / "set a timer for 10 minutes" | Spoken reminder later |
-| "Max, remember that Sam's birthday is May 3rd" | Saved to long-term memory (via Hermes) |
+| "Max, remember that Sam's birthday is May 3rd" | Saved to long-term memory |
+| "Actually, my favorite pizza is Hawaiian now" / "forget my pizza preference" | Memory updated / deleted |
+| "Max, when is Sam's birthday?" | Answered from memory |
 | "Max, ask Codex to …" | Sends the request to the Codex agent |
 | "Max, learn my face" / "learn this face, this is Sam" / "forget Sam's face" | Face recognition |
 | "Max, learn my voice" / "learn a new voice" / "meet someone new" / "forget Sam's voice" | Voice recognition: he asks the name, then has the person repeat a few sentences |
@@ -115,6 +120,51 @@ voice direction and memory use. If he ever goes quiet, that line shows why.
 Twinkle Twinkle Little Star, Happy Birthday, and two originals, "Droid Fanfare" and "Happy Beeps".
 Movie themes that are still under copyright aren't included; ask for one and Max plays his
 own fanfare instead.
+
+## Memory
+
+Everything Max learns lives in one file, `data/max.db` (git-ignored): a SQLite database with the
+[sqlite-vec](https://github.com/asg017/sqlite-vec) extension for vector search.
+
+| Table | Holds |
+|---|---|
+| `facts` + `fact_vectors` | What Max knows, as sentences ("Sam's birthday is May 3rd."), with a 768-number embedding each for search. `source` says where a fact came from (`profile`, `hermes`, `learned`, `told`); `pinned` facts are always in his prompt. |
+| `people`, `face_prints`, `voice_prints` | Who he recognizes, as face and voice embeddings (never photos or recordings). |
+| `meta` | Schema version and the embedding model used. |
+
+**How he learns.** After each exchange, a small background request to the local model looks at
+what was said and at related memories, and returns facts to add, update or delete. So
+"remember that…", corrections ("it's Hawaiian now") and things mentioned in passing ("by the
+way, Sam's birthday is March 14th") are all stored, while questions and small talk aren't.
+The log shows `🧠 + / ~ / -` lines when memory changes. Turn it off with `LEARN_FROM_CONVERSATION`.
+
+**How he remembers.** Before each answer, the facts closest to your question (cosine similarity
+over `MEMORY_MIN_SIM`, at most `MEMORY_TOP_K`) are added in a `[Memory: …]` note, and he can
+search more with his `recall` tool. Embeddings come from the local embedding model in LM
+Studio, so nothing leaves the Mac.
+
+**Building the database** (setup.sh does this; safe to run any time):
+
+```sh
+.venv/bin/python scripts/init_memory.py            # create/update: pins the facts in max/profile.py,
+                                                   # imports Hermes memories and old .npz prints
+.venv/bin/python scripts/init_memory.py --list     # show everything Max knows
+.venv/bin/python scripts/init_memory.py --reindex  # re-embed all facts after changing EMBED_MODEL
+```
+
+**Backups.** Safe while Max is running (SQLite online backup plus an integrity check). Each
+backup is a folder with `max.db`, `reminders.json` and `profile.py`; the newest `BACKUP_KEEP`
+(30) are kept.
+
+```sh
+.venv/bin/python scripts/backup_memory.py          # back up now (to data/backups/)
+./scripts/schedule_backup.sh                       # every day at 03:30 (launchd); --status, --remove
+MAX_BACKUP_DIR=/Volumes/Backup/max ./scripts/schedule_backup.sh   # back up to another drive
+.venv/bin/python scripts/restore_memory.py latest  # restore (stop Max first; the old db is kept)
+```
+
+`data/backups/` is inside `data/`, so it isn't in git. For protection against a disk failure, point
+`MAX_BACKUP_DIR` at another drive or a synced folder.
 
 ## Configuration
 
@@ -129,6 +179,8 @@ Settings live in `max/config.py`. The most useful ones:
 | `FACE_ID`, `VOICE_ID`, `VOICE_MATCH` | Recognition on/off and how sure voice recognition must be |
 | `WAKE_WORDS`, `FOLLOW_UP_SECONDS` | Wake word variants and the follow-up window |
 | `HERMES_ENABLED`, `INTERNET_TOOLS` | Optional deep brain and online tools |
+| `EMBED_MODEL`, `MEMORY_TOP_K`, `MEMORY_MIN_SIM`, `LEARN_FROM_CONVERSATION` | Long-term memory |
+| `BACKUP_DIR`, `BACKUP_KEEP` | Where backups go and how many to keep |
 | `REQUIRE_ROBOT_SPEAKER` | Refuse to play anything on the Mac's speakers |
 
 **Tuning voice recognition:** for every sentence Max hears, the log shows a score such as
@@ -140,7 +192,8 @@ sits, raises their scores.
 
 - Audio, video, transcripts and conversations never leave the Mac. Only search words, town
   names, page URLs and team ids are sent to the web services above.
-- Faces and voices are stored as **numbers only** (embeddings) in `data/`, not as photos or recordings.
+- Faces and voices are stored as **numbers only** (embeddings) in `data/max.db`, not as photos
+  or recordings. Remembered facts are in the same file; delete it to make Max forget everything.
 - Personal details live in `max/profile.py`; keys in `.hermes_api_key`. Both are git-ignored,
   as are `data/` and `models/`.
 - Audio only ever plays on the robot's own speaker (`REQUIRE_ROBOT_SPEAKER`).

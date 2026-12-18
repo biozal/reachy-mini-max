@@ -35,4 +35,7 @@ if [ ! -f max/profile.py ]; then
   cp max/profile_example.py max/profile.py
   echo "→ Created max/profile.py: edit it with your name, home town and teams (it's git-ignored)."
 fi
+echo "→ Building Max's memory database (data/max.db)…"
+.venv/bin/python scripts/init_memory.py || echo "  (run scripts/init_memory.py again once LM Studio is set up)"
 echo "✓ Setup done. Next: LM Studio models (see README), then ./run_max.sh"
+echo "  Optional: ./scripts/schedule_backup.sh to back up Max's memory every day."

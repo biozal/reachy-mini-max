@@ -2,7 +2,7 @@
 
 Each utterance is turned into a 192-number "voiceprint" by SpeechBrain's ECAPA speaker model
 (models/spkrec-ecapa-voxceleb, ~40 ms on the CPU). Known voices are stored only as those numbers
-in data/voices.npz: no recordings are kept.
+in data/max.db (max/memory.py): no recordings are kept.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "models" / "spkrec-ecapa-voxceleb"
-DB = ROOT / "data" / "voices.npz"
+OLD_NPZ = ROOT / "data" / "voices.npz"   # pre-database storage, imported once
 SR = 16000
 MIN_SECONDS = 1.0     # shorter utterances don't say enough about a voice
 WINDOW_S = 3.0        # enrolment audio is cut into windows of this length
@@ -90,16 +90,16 @@ class Voices:
         return True
 
     def _load(self) -> dict[str, list[np.ndarray]]:
-        """Read known voices from data/voices.npz."""
-        if not DB.exists():
-            return {}
-        data = np.load(DB)
-        return {k: list(data[k]) for k in data.files}
+        """Known voices from Max's memory database (importing an old data/voices.npz once)."""
+        from .memory import get_memory
+        mem = get_memory()
+        mem.import_npz("voice", OLD_NPZ)
+        return mem.load_prints("voice")
 
     def _save(self) -> None:
-        """Write known voices to data/voices.npz."""
-        DB.parent.mkdir(exist_ok=True)
-        np.savez(DB, **{k: np.stack(v) for k, v in self.known.items() if v})
+        """Store known voices in Max's memory database."""
+        from .memory import get_memory
+        get_memory().save_prints("voice", {k: v for k, v in self.known.items() if v})
 
 
 def describe(name: str | None, score: float, enrolled: bool) -> str:

@@ -18,6 +18,13 @@ for M in google/gemma-4-26b-a4b-qat google/gemma-4-31b-qat; do
   fi
 done
 
+# Embedding model for Max's long-term memory search (small; see max/memory.py).
+EMBED=text-embedding-nomic-embed-text-v1.5
+if ! $LMS ps 2>/dev/null | grep -q "^$EMBED "; then
+  echo "Loading $EMBED…"
+  $LMS load "$EMBED" --identifier "$EMBED" -y >/dev/null 2>&1
+fi
+
 # Hermes deep brain (local) and Codex agent. They keep running after Max exits.
 HERMES=~/.local/bin/hermes
 if [ -x $HERMES ]; then
