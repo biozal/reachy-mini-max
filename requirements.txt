@@ -1,0 +1,18 @@
+# Max — tested on macOS (Apple Silicon), Python 3.12. Install with scripts/setup.sh.
+# reachy-mini is pinned: max/main.py works around a camera memory leak in 1.16 (see README).
+reachy-mini==1.16.0         # robot SDK + daemon (brings GStreamer and PyGObject wheels)
+openai==3.69.1              # client for LM Studio's and Hermes' OpenAI-compatible APIs
+httpx==0.29.0
+mlx-whisper==0.4.3          # speech-to-text on Apple Silicon
+silero-vad==6.3             # voice activity detection
+torch==2.15.0
+torchaudio==2.11.1
+kokoro-onnx==0.6.1          # text-to-speech
+onnxruntime==1.32.0
+soundfile==0.14.0
+scipy==1.18.1
+numpy==2.5.5
+opencv-python-headless==5.1.0.95   # face detection/recognition (YuNet + SFace)
+speechbrain==1.1.2          # voice recognition (ECAPA voiceprints)
+ddgs==9.16.1                # DuckDuckGo search tool
+trafilatura==2.4.0          # reads web pages for the LLM

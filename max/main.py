@@ -1,0 +1,551 @@
+"""Max, the Reachy Mini personal assistant.  Run with ./run_max.sh"""
+from __future__ import annotations
+
+import math
+import random
+import re
+import sys
+import threading
+import time
+
+from reachy_mini import ReachyMini
+
+from . import config
+from .body import Body, chirp, droid_chatter
+from .brain import Brain
+from .ears import Ears
+from .voice import Voice
+from . import reminders, hermes_link
+
+WAKE_RE = re.compile(r"\b(" + "|".join(re.escape(w) for w in config.WAKE_WORDS) + r")\b", re.I)
+PHANTOMS = {"", "you", "thank you", "thank you.", "thanks for watching!", "bye.", ".", "hey max."}
+SLEEP_RE = re.compile(r"\b(go to sleep|goodnight|good night|sleep now)\b", re.I)
+LEARN_FACE_RE = re.compile(r"\b(learn|remember|memorize|save|scan)\s+(my|this|her|his|the|our)?\s*face\b", re.I)
+FORGET_FACE_RE = re.compile(r"\bforget\s+(my|this|her|his|([a-z]+)'s)\s+face\b", re.I)
+LEARN_VOICE_RE = re.compile(r"\b(learn|remember|memorize|save|know)\s+(my|this|her|his|the|our)?\s*voice\b", re.I)
+FORGET_VOICE_RE = re.compile(r"\bforget\s+(my|this|her|his|([a-z]+)'s)\s+voice\b", re.I)
+SING_RE = re.compile(r"\bsing\b|\bplay (me )?(a |some |your |that )?(song|tune|music)\b", re.I)
+NEW_PERSON_RE = re.compile(r"\b(learn|meet|remember)\s+(a\s+|some)?(new|someone|somebody)\b|\bnew (voice|person)\b", re.I)
+FACE_NAME_RE = re.compile(r"\b(?:i am|i'm|this is|it's|her name is|his name is|my name is|name is|for)\s+([a-z]+)", re.I)
+FORGET_RE = re.compile(r"\b(forget (everything|our conversation)|start over|new conversation)\b", re.I)
+
+
+def find_wake_word(text: str) -> tuple[bool, str]:
+    """Return (heard_name, text_without_greeting)."""
+    words = text.split()
+    head = " ".join(words[: config.WAKE_WORD_WINDOW])
+    m = WAKE_RE.search(head)
+    if not m:
+        return False, text
+    rest = text[m.end():] if m.start() <= len("hey okay hi hello ") else text
+    rest = rest.lstrip(" ,.!?-")
+    return True, rest
+
+
+def check_robot_speaker() -> None:
+    """Make sure audio goes to Max's own speaker, never the Mac's."""
+    import gi
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+    from reachy_mini.media.device_detection import get_audio_device
+
+    Gst.init(None)
+    sink = get_audio_device("Sink") or ""
+    if "Reachy Mini Audio" not in sink:
+        sys.exit("✗ Max's speaker (Reachy Mini Audio) was not found. Is the USB cable plugged in? "
+                 "Refusing to play through the Mac's speakers.")
+    print("✓ Audio output: Max's own speaker")
+
+
+class Max:
+    """The whole robot: hears, decides, thinks, speaks, moves, sees and remembers. One main loop in run()."""
+    def __init__(self, mini: ReachyMini):
+        self.mini = mini
+        self.media = mini.media
+        if self.media.audio is None:
+            sys.exit("✗ Robot audio isn't available (is the daemon running with media?).")
+        print("Loading voice…");  self.voice = Voice(config.VOICE_PRESET, out_sr=self.media.get_output_audio_samplerate())
+        self.media.start_recording()
+        self.media.start_playing()
+        print("Loading ears…");   self.ears = Ears(self.media)
+        self.brain = Brain()
+        from .sports import start_background_updates
+        start_background_updates(every_minutes=15)
+        self.eyes = None
+        if config.FACE_ID:
+            try:
+                from .faces import Eyes
+                self.eyes = Eyes(config.CAMERA_INDEX)
+                known = ", ".join(self.eyes.known) or "nobody yet"
+                print(f"✓ Eyes: camera on, faces I know: {known}")
+            except Exception as e:
+                print(f"[eyes unavailable] {e}")
+        self.voices = None
+        if getattr(config, "VOICE_ID", True):
+            try:
+                from .voices import Voices
+                self.voices = Voices()
+                known = ", ".join(self.voices.known) or "nobody yet"
+                print(f"✓ Voice ID: voices I know: {known}")
+            except Exception as e:
+                print(f"[voice ID unavailable] {e}")
+        self.body = Body(mini, self.eyes)
+        self.body.start_voice_tracking(self.media.get_DoA,
+                                       engaged=lambda: time.time() < self.awake_until and not self.asleep)
+        self.awake_until = 0.0
+        self.asleep = False
+        self._play_end = 0.0
+        self._play_lock = threading.Lock()
+        self._waiting_since = None
+        threading.Thread(target=self._chatter_loop, daemon=True).start()
+
+    # --- speaking ------------------------------------------------------------
+    def _play(self, audio) -> None:
+        """Queue audio on the robot speaker and track when it will finish."""
+        with self._play_lock:   # the thinking-chatter thread plays too
+            self.media.push_audio_sample(audio)
+            start = max(time.time(), self._play_end)
+            self._play_end = start + len(audio) / self.voice.out_sr
+            self.body.speaking_until = self._play_end
+
+    def _chatter_loop(self) -> None:
+        """While Max waits on his brain (thinking, web lookups, Hermes), fill the silence with
+        little droid bee-boops, so you know he's working. Never over his own speech."""
+        while True:
+            time.sleep(0.1)
+            since = self._waiting_since
+            if (since is None or not getattr(config, "THINKING_SOUNDS", True)
+                    or time.time() - since < config.THINKING_SOUNDS_AFTER
+                    or time.time() < self._play_end):
+                continue
+            self._play(droid_chatter(self.voice.out_sr) * config.THINKING_SOUNDS_VOLUME)
+            print("   🎶 bee-boop (thinking)", flush=True)
+            time.sleep(random.uniform(0.9, 1.8) + max(0.0, self._play_end - time.time()))
+
+    def _finish_speaking(self) -> None:
+        """Wait until queued audio has played, then drop what the mic heard meanwhile."""
+        while time.time() < self._play_end + 0.25:
+            time.sleep(0.02)
+        self.ears.flush()  # don't let Max hear his own voice
+
+    def say(self, text: str) -> None:
+        """Speak a fixed sentence and wait for it to finish."""
+        print(f"🤖 Max: {text}")
+        self._play(self.voice.synthesize(text))
+        self._finish_speaking()
+
+    def answer(self, question: str, name_heard: bool = True, seen: str = "") -> None:
+        """Ask the brain and speak its reply sentence by sentence as it streams in."""
+        self._set_state("answering")
+        self.body.thinking()
+        t0 = time.time()
+        print("🤖 Max: ", end="", flush=True)
+        t_first = t_brain = None
+        try:
+            first = True
+            self._waiting_since = time.time()
+            for sentence in self.brain.reply(question, name_heard=name_heard, seen=seen):
+                self._waiting_since = None
+                if first:
+                    self.body.neutral()
+                    first = False
+                    t_brain = time.time() - t0
+                print(sentence, end=" ", flush=True)
+                self._play(self.voice.synthesize(sentence))
+                if t_first is None:
+                    t_first = time.time() - t0
+                self._waiting_since = time.time()
+        except Exception as e:
+            print(f"\n[brain error] {e}")
+            self._play(self.voice.synthesize("Oops, my brain isn't responding. Is LM Studio running?"))
+        self._waiting_since = None
+        stt = getattr(self, "t_stt", 0) or 0
+        print(f"   (whisper {stt:.1f}s · first words {t_brain or 0:.1f}s · first sound {t_first or 0:.1f}s · total {time.time() - t0:.1f}s)")
+        self._finish_speaking()
+        self.body.neutral()
+
+    # --- reminders ---------------------------------------------------------------
+    def _due(self) -> bool:
+        """Whether a reminder or timer is due (checked at most once a second)."""
+        now = time.time()
+        if now - getattr(self, "_last_due_check", 0) < 1.0:
+            return False
+        self._last_due_check = now
+        return reminders.has_due()
+
+    def announce_due(self) -> None:
+        """Speak every reminder/timer that is due."""
+        for item in reminders.pop_due():
+            self.body.alert()
+            self._play(chirp("wake")); self._play(chirp("wake"))
+            if item.get("kind") == "timer":
+                label = item["message"] if item["message"] != "timer" else ""
+                self.say(f"Ding ding! Your {label + ' ' if label else ''}timer is done!")
+            else:
+                self.say(f"Hey {config.OWNER}, reminder: {item['message']}")
+            self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+
+    def warm_up_hermes(self) -> None:
+        """Pre-load Hermes' big prompt into the model so the first real question is fast."""
+        import threading
+
+        def run():
+            """Main loop: listen, transcribe, check the wake word, handle commands or answer."""
+            if not hermes_link.is_up("local"):
+                print("[hermes] not running; deep brain unavailable", flush=True)
+                return
+            try:
+                from openai import OpenAI
+                c = OpenAI(base_url=config.HERMES_AGENTS["local"] + "/v1", api_key=hermes_link._key(), timeout=300)
+                t = time.time()
+                c.chat.completions.create(model="hermes-agent", max_tokens=5,
+                                          messages=[{"role": "user", "content": "System warm-up check. Reply with just: OK"}],
+                                          extra_headers={"X-Hermes-Session-Id": "max-warmup", "X-Hermes-Session-Key": "max-warmup"})
+                print(f"[hermes] deep brain warmed up in {time.time() - t:.0f}s", flush=True)
+            except Exception as e:
+                print(f"[hermes] warm-up failed: {e}", flush=True)
+        threading.Thread(target=run, daemon=True).start()
+
+    # --- eyes ------------------------------------------------------------------
+    def _look_async(self, box: list) -> None:
+        """Look at who's there in the background; the result is appended to box."""
+        if self.eyes is None:
+            return
+        import threading
+        threading.Thread(target=lambda: box.append(self.eyes.look()), daemon=True).start()
+
+    def _who(self, looks: list, voice_note: str = "") -> str:
+        """Camera note (most informative look: a recognised face beats an unknown one) + voice note."""
+        from .faces import describe
+        if self.eyes is None:
+            return voice_note
+        looks = [l for l in looks if l is not None]
+        best = max(looks, key=lambda l: (bool(l and l[0]["name"]), bool(l)), default=[])
+        names = [p["name"] or "?" for p in best]
+        print(f"   👀 sees: {', '.join(names) if names else 'no one'}")
+        return describe(best) + ("\n" + voice_note if voice_note else "")
+
+    def _hear_who(self, audio) -> str:
+        """Voice note for the brain: whose voice is this?"""
+        if self.voices is None or not self.voices.known:
+            return ""
+        from .voices import describe
+        t = time.time()
+        name, score = self.voices.identify(audio)
+        print(f"   🗣  sounds like: {name or 'someone unknown'} (score {score:.2f}, {1000 * (time.time() - t):.0f} ms)")
+        return describe(name, score, True)
+
+    def _name_for(self, text: str, mine: str) -> str | None:
+        """Name in 'this is Sam' style phrases, or the owner for 'my face/voice'."""
+        m = FACE_NAME_RE.search(text)
+        name = m.group(1).capitalize() if m and m.group(1).lower() not in {"max", "me"} else None
+        if name is None and re.search(rf"\bmy {mine}\b", text, re.I):
+            name = config.OWNER
+        return name
+
+    VOICE_PROMPTS = [
+        "The quick brown fox jumps over the lazy dog.",
+        "Max, what's the weather going to be like tomorrow morning?",
+        "Please remind me to call my mom at seven o'clock tonight.",
+        "My favorite things are pancakes, puppies, and sunny afternoons.",
+        "One, two, three, four, five, six, seven, eight, nine, ten.",
+        "Hey Max, can you tell me a fun fact about the ocean?",
+    ]
+
+    def _listen_once(self, seconds: float = 12.0):
+        """Capture one utterance, giving up after some seconds of silence."""
+        deadline = time.time() + seconds
+        return self.ears.listen(should_stop=lambda: time.time() > deadline)
+
+    def _ask_name(self):
+        """Ask who we're meeting; return (name, audio of their answer) or (None, None)."""
+        for attempt in range(2):
+            self.say("Sure! What's your name?" if attempt == 0 else "Sorry, I didn't catch that. What's your name?")
+            audio = self._listen_once()
+            if audio is None:
+                continue
+            reply = self.ears.transcribe(audio).strip()
+            print(f"🧑 New person: {reply}")
+            m = FACE_NAME_RE.search(reply)
+            words = re.findall(r"[A-Za-z]+", m.group(1) if m else reply)
+            if words and words[-1].lower() not in {"max", "me", "is", "name"} and len(words) <= 4:
+                return words[-1].capitalize(), audio
+        return None, None
+
+    def learn_voice(self, text: str) -> None:
+        """Guided voice learning: get the name, then have them repeat a few sentences."""
+        if self.voices is None:
+            self.say("Sorry, my voice recognition isn't working right now.")
+            return
+        clips = []
+        name = self._name_for(text, "voice")
+        if name is None:
+            name, audio = self._ask_name()
+            if name is None:
+                self.say("Let's try again later. Just say: Max, learn a new voice.")
+                return
+            if audio is not None and len(audio) >= 16000:
+                clips.append(audio)
+            self.say(f"Nice to meet you, {name}!")
+        self.say(f"Okay {name}, I'll say a few short sentences. Repeat each one after me in your normal voice.")
+        for sentence in random.sample(self.VOICE_PROMPTS, 4):
+            self.say(f"Please say: {sentence}")
+            audio = self._listen_once()
+            if audio is None:
+                self.say("I didn't hear that one, let's keep going.")
+                continue
+            if len(audio) >= 16000:
+                clips.append(audio)
+            print(f"   🗣  sample {len(clips)} of {name}: {len(audio) / 16000:.1f}s")
+        n = self.voices.enroll(name, clips) if clips else 0
+        print(f"   🗣  learned {n} voiceprints of {name}")
+        self._play(chirp("wake"))
+        if n >= 3:
+            self.say(f"Got it! I'll know your voice now, {name}.")
+        else:
+            self.say("Hmm, I didn't hear enough to remember your voice. Let's try again in a quiet moment.")
+
+    def sing(self, text: str) -> None:
+        """Sing a little bee-boop song, antennas dancing on every note."""
+        from . import songs
+        if songs.wants_movie_theme(text):
+            key = "fanfare"
+            self.say("I can't sing the real movie themes, but here's my own space song in that spirit!")
+        else:
+            key = songs.pick(text)
+            self.say(f"Ooh, okay! Here's {songs.SONGS[key]['title']}!")
+        audio, starts = songs.render(key, self.voice.out_sr)
+        self._play(audio)
+        t0 = self._play_end - len(audio) / self.voice.out_sr
+        print(f"   🎵 singing {key} ({len(audio) / self.voice.out_sr:.0f}s)")
+
+        def dance():
+            for i, st in enumerate(starts):
+                time.sleep(max(0.0, t0 + st - time.time()))
+                self.body.antennas = [0.6, -0.6] if i % 2 == 0 else [-0.6, 0.6]
+            time.sleep(max(0.0, self._play_end - time.time()))
+            self.body.antennas = [0.0, 0.0]
+        threading.Thread(target=dance, daemon=True).start()
+        self._finish_speaking()
+        self.body.neutral()
+
+    def forget_voice(self, text: str) -> None:
+        """Handle 'Max, forget Sam's voice'."""
+        m = FORGET_VOICE_RE.search(text)
+        name = (m.group(2) or "").capitalize() or (config.OWNER if m.group(1).lower() == "my" else None)
+        if name and self.voices and self.voices.forget(name):
+            self.say(f"Okay, I've forgotten {name}'s voice.")
+        else:
+            self.say("I don't have that voice saved.")
+
+    def learn_face(self, text: str) -> None:
+        """Handle 'Max, learn my face' / 'learn this face, this is Sam'."""
+        if self.eyes is None:
+            self.say("Sorry, my camera isn't working right now.")
+            return
+        m = FACE_NAME_RE.search(text)
+        name = m.group(1).capitalize() if m and m.group(1).lower() not in {"max", "me"} else None
+        if name is None and re.search(r"\bmy face\b", text, re.I):
+            name = config.OWNER
+        if name is None:
+            self.say("Whose face is it? Say something like: Max, learn this face, this is Sam.")
+            return
+        self.say(f"Okay {name}! Look right at me and hold still for a few seconds.")
+        n = self.eyes.enroll(name)
+        print(f"   👀 learned {n} views of {name}")
+        if n >= 3:
+            self._play(chirp("wake"))
+            self.say(f"Got it! I'll recognize you now, {name}.")
+        else:
+            self.say("Hmm, I couldn't get a good look. Make sure your face is well lit and close to me, then try again.")
+
+    def forget_face(self, text: str) -> None:
+        """Handle 'Max, forget Sam's face'."""
+        m = FORGET_FACE_RE.search(text)
+        name = (m.group(2) or "").capitalize() or (config.OWNER if m.group(1).lower() == "my" else None)
+        if name and self.eyes and self.eyes.forget(name):
+            self.say(f"Okay, I've forgotten {name}'s face.")
+        else:
+            self.say("I don't have that face saved.")
+
+    # --- health ------------------------------------------------------------------
+    def _set_state(self, state: str) -> None:
+        """Record what Max is doing now, for the health log."""
+        self.state, self.state_t = state, time.time()
+
+    def _health_loop(self) -> None:
+        """Every 30 s, one log line that shows whether Max can hear, see and think."""
+        import resource
+        while True:
+            time.sleep(30)
+            try:
+                h = self.ears.take_health()
+                b = self.body
+                face = time.monotonic() - b._face_seen if b._face_seen else None
+                mem = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30
+                print(f"   [health {time.strftime('%H:%M:%S')}] {self.state} for {time.time() - self.state_t:.0f}s · "
+                      f"mic {h['rate'] / 1000:.1f}k/s peak {h['peak']:.3f} speech {h['vad']:.2f} · "
+                      f"face {'never' if face is None else f'{face:.0f}s ago'} head yaw {b._yaw:+.0f}° "
+                      f"voice {'?' if not b.doa else f'{math.degrees(math.pi / 2 - b.doa[0]):+.0f}°'} · "
+                      f"peak mem {mem:.1f} GB", flush=True)
+            except Exception as e:
+                print(f"   [health] {e}", flush=True)
+
+    # --- main loop -------------------------------------------------------------
+    def run(self) -> None:
+        """Main loop: listen, transcribe, check the wake word, handle commands or answer."""
+        import threading
+        self._set_state("starting")
+        threading.Thread(target=self._health_loop, daemon=True).start()
+        self.mini.enable_wobbling()
+        if config.FACE_TRACKING:
+            try:
+                self.mini.start_head_tracking(weight=0.8)
+            except Exception as e:
+                print(f"[face tracking unavailable] {e}")
+        self.body.alert()
+        self.brain.warm_up()
+        if config.HERMES_ENABLED:
+            self.warm_up_hermes()
+        self.say("Beep boop! Hi, I'm Max. Just say my name whenever you need me.")
+        print("\n👂 Listening… (say 'Max' to talk, Ctrl-C to quit)\n")
+
+        while True:
+            doa = None
+            started = time.time()
+            looks: list = []
+
+            def on_start():
+                nonlocal doa, started
+                started = time.time()
+                doa = self.body.doa       # latest reading (the body's voice tracker polls the mic array)
+                self._look_async(looks)
+
+            self._set_state("listening")
+            audio = self.ears.listen(on_speech_start=on_start, should_stop=self._due)
+            if audio is None:
+                self.announce_due()
+                continue
+            self._look_async(looks)  # look again at the end, while Whisper works
+            t_heard = time.time()
+            self._set_state("transcribing")
+            text = self.ears.transcribe(audio)
+            self._set_state("deciding")
+            self.t_stt = time.time() - t_heard
+            if text.lower() in PHANTOMS:
+                continue
+            heard_name, rest = find_wake_word(text)
+            awake = started < self.awake_until  # judged by when you *started* talking
+
+            if self.asleep:
+                if heard_name:
+                    print(f"🧑 You: {text}")
+                    self.asleep = False
+                    self.body.wake()
+                    time.sleep(1.5)
+                    self.say("Yawn. I'm awake! What's up?")
+                    self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+
+            if not (heard_name or awake):
+                vs = self.voices.score(audio) if self.voices else ""
+                print(f"   (heard, not for me: {text!r}){'  [' + vs + ']' if vs else ''}")
+                continue
+
+            print(f"🧑 You: {text}")
+            if heard_name:
+                self.body.alert()
+                angle = self.body.voice_angle(started, t_heard)
+                if angle is not None:
+                    print(f"   🎯 voice from {math.degrees(math.pi / 2 - angle):+.0f}° (+ = his left)")
+                    if config.TURN_TO_VOICE:
+                        self.body.turn_toward(angle)
+
+            if SLEEP_RE.search(text):
+                self.say("Okay, going to sleep. Say my name to wake me up.")
+                self._play(chirp("sleep")); self._finish_speaking()
+                self.body.sleep()
+                self.asleep, self.awake_until = True, 0.0
+                continue
+            if SING_RE.search(text):
+                self.sing(text)
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if LEARN_VOICE_RE.search(text) or NEW_PERSON_RE.search(text):
+                self.learn_voice(text)
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if FORGET_VOICE_RE.search(text):
+                self.forget_voice(text)
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if LEARN_FACE_RE.search(text):
+                self.learn_face(text)
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if FORGET_FACE_RE.search(text):
+                self.forget_face(text)
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if FORGET_RE.search(text):
+                self.brain.forget()
+                self.say("Okay! Fresh start. My memory is all shiny and new.")
+                self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+                continue
+            if heard_name and len(rest.split()) == 0:
+                self._play(chirp("wake"))
+                self.say(random.choice(["Yes?", "I'm listening!", "Beep! What's up?", "Hi! How can I help?"]))
+            else:
+                self.answer(text, name_heard=heard_name, seen=self._who(looks, self._hear_who(audio)))
+            self.awake_until = time.time() + config.FOLLOW_UP_SECONDS
+
+
+def _skip_sdk_camera() -> None:
+    """Never connect to the daemon's camera feed.
+
+    Max reads the camera himself (max/faces.py). While any client is attached to the daemon's
+    camera IPC feed, reachy-mini-daemon 1.16 grows by ~60 MB/s (12 GB within minutes, which
+    pushed the Mac into swap and made every answer take 40 s). Patching the init (rather than
+    closing the feed afterwards) also covers the SDK re-creating media after a reconnect.
+    """
+    from reachy_mini.media import media_manager
+    media_manager.MediaManager._init_camera = lambda self, *a, **k: None
+
+
+def _own_media(mini: ReachyMini) -> None:
+    """Run the robot's mic and speaker inside Max's process, with the daemon's media switched off.
+
+    By default the daemon keeps its own media server running (mic capture, camera, H.264/Opus
+    encoders for WebRTC) next to Max's local audio pipeline. Two capturers on the one USB
+    mic left Max's pipeline stuck in "Can't record audio fast enough" after ~10 minutes, and
+    then he heard nothing at all. The daemon's camera feed is also what leaked memory. Max
+    needs none of it: connecting with media_backend="no_media" makes the SDK ask the daemon to
+    release the hardware (it is handed back when Max exits), then we open local audio ourselves.
+    """
+    from reachy_mini.media.media_manager import MediaBackend, MediaManager
+    mini.media_manager = MediaManager(backend=MediaBackend.LOCAL)
+
+
+def main() -> None:
+    """Entry point: claim the robot's media for this process, start Max, clean up on Ctrl-C."""
+    _skip_sdk_camera()
+    if config.REQUIRE_ROBOT_SPEAKER:
+        check_robot_speaker()
+    with ReachyMini(media_backend="no_media") as mini:
+        _own_media(mini)
+        bot = Max(mini)
+        try:
+            bot.run()
+        except KeyboardInterrupt:
+            print("\nBye!")
+            try:
+                bot.media.stop_recording()
+                bot.media.stop_playing()
+                mini.disable_wobbling()
+                mini.stop_head_tracking()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()

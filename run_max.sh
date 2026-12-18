@@ -1,0 +1,54 @@
+#!/bin/zsh
+# Start Max. Uses an already-running robot daemon (e.g. from the Control app) if there is one,
+# otherwise starts our own and stops it again when Max exits.
+cd "$(dirname "$0")"
+source .venv/bin/activate
+
+if ! curl -s -m 1 http://localhost:1234/v1/models >/dev/null; then
+  echo "Starting LM Studio server…"
+  ~/.lmstudio/bin/lms server start >/dev/null 2>&1
+fi
+
+# Both brains loaded with a 64k context: fast (26B) for chat, smart (31B) for Hermes.
+LMS=~/.lmstudio/bin/lms
+for M in google/gemma-4-26b-a4b-qat google/gemma-4-31b-qat; do
+  if ! $LMS ps 2>/dev/null | grep -q "^$M "; then
+    echo "Loading $M…"
+    $LMS load "$M" --context-length 65536 --identifier "$M" -y >/dev/null 2>&1
+  fi
+done
+
+# Hermes deep brain (local) and Codex agent. They keep running after Max exits.
+HERMES=~/.local/bin/hermes
+if [ -x $HERMES ]; then
+  if ! curl -s -m 1 http://127.0.0.1:8642/health >/dev/null; then
+    echo "Starting Hermes (local deep brain)…"
+    nohup $HERMES gateway run > /tmp/hermes_gateway.log 2>&1 &   # serves both agents (local + codex)
+  fi
+fi
+
+# The Reachy Mini Control app force-kills any robot daemon it didn't start ("Cleaning up
+# existing daemons…" = pkill -9), which leaves Max deaf to his body. Close it first.
+if pgrep -xq reachy-mini-control; then
+  echo "Closing the Reachy Mini Control app (it would kill Max's robot daemon)…"
+  osascript -e 'quit app "Reachy Mini Control"' 2>/dev/null
+  for i in {1..20}; do pgrep -xq reachy-mini-control || break; sleep 0.5; done
+  pkill -x reachy-mini-control 2>/dev/null
+  sleep 1
+fi
+
+OWN_DAEMON=""
+if ! curl -s -m 1 http://localhost:8000/api/daemon/status >/dev/null; then
+  echo "Starting robot daemon…"
+  reachy-mini-daemon > /tmp/max_daemon.log 2>&1 &
+  OWN_DAEMON=$!
+  trap 'echo "Stopping robot daemon…"; kill -INT $OWN_DAEMON 2>/dev/null; wait $OWN_DAEMON 2>/dev/null' EXIT INT TERM
+  for i in {1..40}; do
+    curl -s -m 1 http://localhost:8000/api/daemon/status >/dev/null && break
+    sleep 0.5
+  done
+fi
+
+# Fully offline: never contact Hugging Face once models are downloaded.
+export HF_HUB_OFFLINE=1
+python -m max.main

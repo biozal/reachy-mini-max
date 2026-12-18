@@ -1,0 +1,176 @@
+# Max: a private, local voice assistant for Reachy Mini
+
+Max turns a [Reachy Mini](https://huggingface.co/reachy-mini) desk robot into a cute personal
+assistant that answers to its name. Everything that hears, thinks and speaks runs **on your
+Mac**: speech recognition, the language model, the voice, and face and voice recognition. Only
+the lookups you ask for (weather, web search, sports scores) use the internet.
+
+It was built for a Reachy Mini **Lite** (USB) on an Apple Silicon Mac, but most of it should
+carry over to other setups.
+
+## What Max can do
+
+- **Talk**: say "Max, …" and he answers out loud in a cute robot voice. Keep talking for 20 s
+  after a reply and you don't need to repeat his name. He answers sentence by sentence as he
+  thinks, so replies start quickly.
+- **Look things up**: weather (Open-Meteo), web and news search (DuckDuckGo), reading web pages,
+  and live scores, schedules and news for your favorite football teams (ESPN).
+- **Reminders and timers**: "Max, remind me at 6 to call Sam", "Max, set a pizza timer for 12 minutes".
+- **Deeper brain (optional)**: hard questions, planning and long-term memory go to
+  [Hermes Agent](https://github.com/NousResearch/hermes-agent) running a larger local model.
+  Saying "Codex" sends the request to an OpenAI Codex profile instead.
+- **See who's there**: recognizes faces he's been taught (YuNet + SFace, on-device), and his head
+  **follows your face**.
+- **Hear who's talking**: recognizes voices he's been taught (SpeechBrain ECAPA voiceprints), and
+  his head **turns toward your voice** when he can't see you (using the mic array's sound direction).
+- **Privacy-aware**: he only shares your private details (reminders, memories, family) when the
+  camera or the voice recognition says it's you.
+- **Personality**: little droid "bee-boops" while he's thinking or researching, antenna
+  wiggles, a curious head tilt, and bee-boop **songs** ("Max, sing Daisy").
+
+## How it fits together
+
+```
+ robot mic ──► Ears (Silero VAD → Whisper) ──► Max main loop ──► Brain (Gemma via LM Studio)
+                         │                         │    ▲             │  tools: weather, search,
+ mic array direction ──► Body (head/antennas) ◄────┤    │             │  teams, reminders, Hermes
+ camera ──► Eyes (YuNet/SFace) ── who's there ─────┤    │             ▼
+ voiceprints ◄── Voices (ECAPA) ── who's talking ──┘    └──── Voice (Kokoro + robot effects) ──► robot speaker
+```
+
+| Module | What it does |
+|---|---|
+| `max/main.py` | The main loop: listen → transcribe → wake word → commands or answer. Owns the robot's audio, health log, songs, and face/voice learning. |
+| `max/ears.py` | Mic audio → speech segments (Silero VAD) → text (mlx-whisper). Includes a watchdog that restarts a stalled mic. |
+| `max/brain.py` | Streams answers from the local LLM, runs tool calls, hands off to Hermes/Codex, keeps short-term history. |
+| `max/tools.py` | The LLM's tools: weather, web search, read web page, plus the tool schemas. |
+| `max/sports.py` | ESPN public API: team records, live games, schedules, news; keeps a short summary in the prompt. |
+| `max/reminders.py` | Reminders and timers saved to `data/reminders.json`. |
+| `max/hermes_link.py` | Bridge to Hermes Agent's local OpenAI-compatible API. |
+| `max/voice.py` | Kokoro text-to-speech plus the robot effects; voice presets. |
+| `max/body.py` | One 30 Hz motion stream for head and antennas: face/voice following, gestures, thinking beeps. |
+| `max/faces.py` | Camera reader, face detection and recognition (`data/faces.npz`). |
+| `max/voices.py` | Voice recognition (`data/voices.npz`). |
+| `max/songs.py` | Bee-boop song synthesizer and songbook. |
+| `max/config.py` | All the settings. |
+| `max/profile_example.py` | Template for your private `max/profile.py`. |
+
+## Requirements
+
+- A Reachy Mini (Lite/USB tested), plugged in and powered.
+- An Apple Silicon Mac. 64 GB runs both brains together; a 32 GB Mac can run
+  without the Hermes model.
+- [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+- [LM Studio](https://lmstudio.ai) with its `lms` command-line tool, and these models downloaded:
+  - `google/gemma-4-26b-a4b-qat`: Max's fast brain (any tool-calling model works; set `LLM_MODEL`)
+  - `google/gemma-4-31b-qat`: only if you use Hermes
+- Optional: [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed at `~/.local/bin/hermes`.
+
+## Setup
+
+```sh
+git clone https://github.com/biozal/reachy-mini-max.git
+cd reachy-mini-max
+./scripts/setup.sh          # Python env, packages, ~400 MB of models, creates max/profile.py
+```
+
+Then:
+
+1. **Fill in `max/profile.py`**: your name, the people Max may hear named, a few facts Max may
+   share, your home town for weather, and any teams to follow. This file is git-ignored.
+2. **Hermes (optional)**: run `hermes gateway run` with its API server on port 8642, and put
+   the API key it expects in `.hermes_api_key` (git-ignored). Without Hermes, set
+   `HERMES_ENABLED = False` in `max/config.py`.
+3. **Quit the Reachy Mini Control app** if it's open. (`run_max.sh` does this for you; see
+   troubleshooting.)
+
+## Running
+
+```sh
+./run_max.sh
+```
+
+This starts the LM Studio server and loads the models, starts Hermes and the robot daemon if
+they aren't running, then starts Max. Stop with Ctrl-C.
+
+Every 30 s Max logs a health line: what he's doing, mic rate and level, faces seen, head angle,
+voice direction and memory use. If he ever goes quiet, that line shows why.
+
+## Talking to Max
+
+| Say | What happens |
+|---|---|
+| "Max, what's the weather tomorrow?" | Weather at home (or "…in Chicago") |
+| "Max, how did my team do?" | Team summary, scores, schedule, news |
+| "Max, remind me at 6 pm to call Sam" / "set a timer for 10 minutes" | Spoken reminder later |
+| "Max, remember that Sam's birthday is May 3rd" | Saved to long-term memory (via Hermes) |
+| "Max, ask Codex to …" | Sends the request to the Codex agent |
+| "Max, learn my face" / "learn this face, this is Sam" / "forget Sam's face" | Face recognition |
+| "Max, learn my voice" / "learn a new voice" / "meet someone new" / "forget Sam's voice" | Voice recognition: he asks the name, then has the person repeat a few sentences |
+| "Max, sing Daisy" / "sing a lullaby" / "sing me a song" | Bee-boop songs |
+| "Max, start over" | Clears the conversation |
+| "Max, go to sleep" … "Max!" | Sleep and wake up |
+
+**Songs**: Daisy Bell (HAL's song from *2001*), the *2001* sunrise fanfare, The Blue Danube,
+Twinkle Twinkle Little Star, Happy Birthday, and two originals, "Droid Fanfare" and "Happy Beeps".
+Movie themes that are still under copyright aren't included; ask for one and Max plays his
+own fanfare instead.
+
+## Configuration
+
+Settings live in `max/config.py`. The most useful ones:
+
+| Setting | Meaning |
+|---|---|
+| `LLM_MODEL`, `LLM_BASE_URL` | Which LM Studio model and server Max thinks with |
+| `VOICE_PRESET` | His voice (`cutie` by default). Hear them all with `python voice_preview.py` |
+| `THINKING_SOUNDS`, `THINKING_SOUNDS_VOLUME`, `THINKING_SOUNDS_AFTER` | The bee-boops while he thinks |
+| `FOLLOW_FACES`, `FOLLOW_VOICE`, `TURN_TO_VOICE` | Head following |
+| `FACE_ID`, `VOICE_ID`, `VOICE_MATCH` | Recognition on/off and how sure voice recognition must be |
+| `WAKE_WORDS`, `FOLLOW_UP_SECONDS` | Wake word variants and the follow-up window |
+| `HERMES_ENABLED`, `INTERNET_TOOLS` | Optional deep brain and online tools |
+| `REQUIRE_ROBOT_SPEAKER` | Refuse to play anything on the Mac's speakers |
+
+**Tuning voice recognition:** for every sentence Max hears, the log shows a score such as
+`voice ~Sam 0.41`. Set `VOICE_MATCH` between the scores of the person he should recognize and
+everyone else (TV included). Teaching a voice several times, from where that person usually
+sits, raises their scores.
+
+## Privacy
+
+- Audio, video, transcripts and conversations never leave the Mac. Only search words, town
+  names, page URLs and team ids are sent to the web services above.
+- Faces and voices are stored as **numbers only** (embeddings) in `data/`, not as photos or recordings.
+- Personal details live in `max/profile.py`; keys in `.hermes_api_key`. Both are git-ignored,
+  as are `data/` and `models/`.
+- Audio only ever plays on the robot's own speaker (`REQUIRE_ROBOT_SPEAKER`).
+
+## Troubleshooting & known issues
+
+- **The Reachy Mini Control app kills Max's daemon.** On startup it force-kills any daemon it
+  didn't start. `run_max.sh` quits the app first; don't open it while Max is running.
+- **Memory leak in reachy-mini 1.16.** While anything reads the daemon's camera feed, the daemon
+  grows by about 60 MB/s. Max never uses that feed: he reads the camera himself, connects with
+  `media_backend="no_media"` (the daemon releases the camera and mic) and runs the audio
+  in-process. Re-check this if you upgrade the SDK.
+- **Max stops hearing.** Two capturers on the robot mic used to leave GStreamer stuck in
+  "Can't record audio fast enough". The daemon no longer captures, and `ears.py` restarts the
+  mic if it stalls or sends silence. The health log shows the mic rate.
+- **First answer after boot is slow.** The first request to a freshly loaded model can take a
+  minute (GPU kernels compile, prompt cache is empty). Max sends a warm-up request at startup.
+- **The robot can't hear itself.** The mic array cancels the robot speaker's own sound, so you
+  can't test Max by playing speech through his speaker.
+- **Face recognition needs light.** In a dark room the camera can't find faces; voice
+  recognition and voice following still work.
+
+## Development
+
+- `examples/hello_motion.py`: a minimal SDK motion test (with Max stopped).
+- `voice_preview.py`: hear the voice presets and beeps on the robot's speaker.
+- Logs go to the terminal. `run_max.sh` writes the daemon's log to `/tmp/max_daemon.log`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The model files have their own licenses: Kokoro (Apache-2.0),
+Whisper (MIT), Gemma (Gemma terms), OpenCV Zoo YuNet/SFace (MIT/Apache-2.0), SpeechBrain
+ECAPA (Apache-2.0).

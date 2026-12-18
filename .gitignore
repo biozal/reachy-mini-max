@@ -1,0 +1,25 @@
+# --- Personal & private: never commit -------------------------------------------
+# Your name, family, home town, teams (template: max/profile_example.py)
+max/profile.py
+# API key for the local Hermes server
+.hermes_api_key
+# Face prints, voiceprints, reminders, Max's memory
+data/
+*.db
+*.sqlite
+*.sqlite3
+.env
+
+# --- Big downloads (scripts/setup.sh fetches them) ------------------------------
+models/
+
+# --- Python & tooling -----------------------------------------------------------
+.venv/
+__pycache__/
+*.pyc
+*.bak
+*.bak[0-9]
+*.log
+.DS_Store
+.idea/
+.vscode/
