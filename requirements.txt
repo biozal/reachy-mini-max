@@ -18,3 +18,4 @@ speechbrain==1.1.2          # voice recognition (ECAPA voiceprints)
 ddgs==9.16.1                # DuckDuckGo search tool
 trafilatura==2.4.0          # reads web pages for the LLM
 sqlite-vec==0.1.9           # vector search in Max's memory database (data/max.db)
+psutil==7.2.2               # live CPU, memory and storage readings (max/self_status.py)

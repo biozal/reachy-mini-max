@@ -119,6 +119,11 @@ DOCS_TOP_K = 2                                      # documentation sections add
 DOCS_MIN_SIM = 0.75                                 # (only when clearly relevant; search_docs finds more)
 LOG_CONVERSATIONS = True                            # keep a searchable log of what was said (local only)
 CONVERSATION_DAYS = 90                              # ...for this many days
+GET_TO_KNOW = True                                  # now and then Max asks people about themselves
+GET_TO_KNOW_MINUTES = 45                            # at most one question per this many minutes (owner)
+GET_TO_KNOW_GUEST_MINUTES = 10                      # ...and for other people he knows
+GET_TO_KNOW_AFTER_TURNS = 2                         # not before this many exchanges in the conversation
+GET_TO_KNOW_KNOWN_SIM = 0.72                        # a fact this close already answers the question
 CONVERSATION_MIN_SIM = 0.6                          # past exchanges this related are added to a message
 LEARN_FROM_CONVERSATION = True                      # after each exchange, store what Max learned (max/learning.py)
 

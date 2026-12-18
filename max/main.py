@@ -162,6 +162,8 @@ class Max:
         print("🤖 Max: ", end="", flush=True)
         t_first = t_brain = None
         spoken: list[str] = []
+        hist = self.brain.history
+        max_before = hist[-1]["content"] if hist and hist[-1]["role"] == "assistant" else ""
         try:
             first = True
             self._waiting_since = time.time()
@@ -183,7 +185,7 @@ class Max:
         self._waiting_since = None
         if spoken:   # it was meant for Max: learn from it in the background
             from .learning import learn_async
-            learn_async(question, " ".join(spoken), seen)
+            learn_async(question, " ".join(spoken), seen, max_before)
         stt = getattr(self, "t_stt", 0) or 0
         print(f"   (whisper {stt:.1f}s · first words {t_brain or 0:.1f}s · first sound {t_first or 0:.1f}s · total {time.time() - t0:.1f}s)")
         self._finish_speaking()

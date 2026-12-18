@@ -253,6 +253,13 @@ class Memory:
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT text FROM facts WHERE pinned = 1 ORDER BY id")]
 
+    def facts_about(self, name: str, limit: int = 6) -> list[str]:
+        """The latest unpinned facts about one person (pinned ones are already in the prompt)."""
+        with self._lock:
+            rows = self.db.execute("SELECT text FROM facts WHERE about = ? COLLATE NOCASE AND pinned = 0 "
+                                   "ORDER BY updated DESC LIMIT ?", (name, limit)).fetchall()
+        return [r[0] for r in rows]
+
     def count(self) -> dict:
         """How much Max knows: facts, people, face and voice prints."""
         with self._lock:
@@ -262,7 +269,7 @@ class Memory:
                     "style": q("SELECT count(*) FROM knowledge WHERE kind='style'"),
                     "docs": q("SELECT count(*) FROM knowledge WHERE kind='doc'"),
                     "conversations": q("SELECT count(*) FROM conversations"),
-                    "people": q("SELECT count(*) FROM people"), "face_prints": q("SELECT count(*) FROM face_prints"),
+                    "people": q("SELECT count(*) FROM people WHERE name NOT LIKE '%~auto'"), "face_prints": q("SELECT count(*) FROM face_prints"),
                     "voice_prints": q("SELECT count(*) FROM voice_prints")}
 
     def reindex(self, everything: bool = False) -> int:

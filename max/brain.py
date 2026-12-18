@@ -29,9 +29,10 @@ def clean_for_speech(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)   # markdown links -> just the words
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"\[[^\]]*\]?", "", text)   # private notes like [Camera: ...] / [Now: ...] are never spoken
-    text = re.sub(r"[*_#`>~\]]", "", text)
+    text = re.sub(r"[*_#`>~\]|]", " ", text)   # markdown, and the | separators of his memory notes
     for pat, rep in _SPOKEN:
         text = re.sub(pat, rep, text)
+    text = re.sub(r"\s+([.,!?;:])", r"\1", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -92,7 +93,7 @@ class Brain:
             print(f"[memory] unavailable ({e}); using max/profile.py facts", flush=True)
             facts = [ln.strip().lstrip("- ") for ln in config.ABOUT_OWNER.splitlines() if ln.strip()]
         mem = "\n".join(f"- {f}" for f in facts)
-        mem = f"\n\nWhat you know about {config.OWNER} and the household (long-term memory):\n{mem}" if mem else ""
+        mem = f"\n\nWhat you know about {config.OWNER} and the household (long-term memory; background for you, never recite it, speak of it naturally):\n{mem}" if mem else ""
         return f"{config.PERSONALITY}\n{persona()}{mem}\n\n{summary()}"
 
     def _recall_note(self, user_text: str) -> str:
@@ -122,7 +123,7 @@ class Brain:
         notes = ""
         if facts:
             print(f"   🧠 recalled: {'; '.join(h['text'][:50] for h in facts)}", flush=True)
-            notes += "[Memory: things you were told before that may be relevant: " + " | ".join(h["text"] for h in facts) + "]\n"
+            notes += "[Memory (background for you: never recite these, say what matters in your own words): " + " | ".join(h["text"] for h in facts) + "]\n"
         if cards:
             print(f"   🎬 references: {', '.join(c['title'] for c in cards)}", flush=True)
             notes += "[Pop culture you could riff on, only if it fits naturally: " + " | ".join(c["text"] for c in cards) + "]\n"
@@ -137,6 +138,37 @@ class Brain:
         if style:
             notes += "[Style examples: " + " | ".join(s["text"] for s in style) + "]\n"
         return notes
+
+    @staticmethod
+    def _person_note(seen: str) -> str:
+        """For someone other than the owner: what Max has learned about them (the owner's essentials
+        are pinned in the system prompt already)."""
+        from .learning import _confirmed, speaker_from
+        if not _confirmed(seen):
+            return ""
+        name = speaker_from(seen)
+        if name.lower() == config.OWNER.lower():
+            return ""
+        try:
+            from .memory import get_memory
+            facts = get_memory().facts_about(name)
+        except Exception:
+            return ""
+        return f"[What you know about {name}: " + " | ".join(facts) + "]\n" if facts else ""
+
+    def _curiosity(self, user_text: str, seen: str) -> tuple[str, dict, str] | None:
+        """(name, question, note) when Max should ask this identified person a get-to-know question."""
+        from . import curiosity
+        from .learning import _confirmed, speaker_from
+        if not _confirmed(seen):
+            return None
+        name = speaker_from(seen)
+        try:
+            q = curiosity.offer(name, name.lower() == config.OWNER.lower(), user_text, len(self._turn_times))
+        except Exception as e:
+            print(f"   [curiosity] {e}", flush=True)
+            return None
+        return (name, q, curiosity.note(name, q)) if q else None
 
     @staticmethod
     def _tone_note(seen: str) -> str:
@@ -229,6 +261,10 @@ class Brain:
         now = datetime.now().strftime("%A, %B %-d, %Y at %-I:%M %p")
         t_notes = time.perf_counter()
         recalled = self._recall_note(user_text) + self._tone_note(seen)
+        recalled += self._person_note(seen)
+        curious = self._curiosity(user_text, seen) if name_heard or self._turn_times else None
+        if curious:
+            recalled += curious[2]
         t_notes = time.perf_counter() - t_notes
         messages.append({"role": "user", "content": f"[Now: {now}]\n{seen + chr(10) if seen else ''}{recalled}{prompt}"})
         spoken: list[str] = []
@@ -302,6 +338,9 @@ class Brain:
                 messages.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}",
                                  "content": run_tool(c["name"], c["args"])})
 
+        if curious:
+            from . import curiosity
+            curiosity.asked(curious[0], curious[1], " ".join(spoken))
         # Keep only the spoken conversation in long-term history (not raw web pages).
         self._turn_times.append(time.time())
         self.history += [{"role": "user", "content": user_text},

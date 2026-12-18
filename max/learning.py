@@ -36,14 +36,20 @@ You maintain the long-term memory of Max, a desk robot assistant. Look at what t
 said and decide what Max should remember. Output only JSON with "add", "update" and "delete".
 
 Remember lasting facts: names and relationships, birthdays and important dates, preferences \
-and favourites, plans with a date, where things are, household routines, and anything the \
-speaker explicitly asks Max to remember.
-Do NOT remember: questions, small talk, jokes, weather, news, sports scores, what Max said, \
-temporary states ("I'm tired"), or reminders/timers (Max handles those separately).
+and favourites, plans with a date, where things are, household routines, answers to questions \
+Max asked about the speaker, how the speaker wants Max to behave or answer from now on (e.g. \
+"Aaron wants the weather in both Fahrenheit and Celsius."), and anything the speaker \
+explicitly asks Max to remember.
+Do NOT remember: questions, small talk, jokes, today's weather, news, sports scores, Max's own \
+opinions, temporary states ("I'm tired"), or reminders/timers (Max handles those separately).
 
 - Write each fact as one self-contained third-person sentence with names, e.g. "Sam's \
 birthday is May 3rd." Resolve "I"/"my" to the speaker's name, and "my wife", "my daughter" etc. \
 to names you find in the existing memories when you can.
+- If Max had just asked the speaker something, read their message as the answer to it: \
+"Journey, for sure" after "Who's your favorite band?" means "Aaron's favorite band is Journey." Keep \
+every lasting detail in the answer (a favourite song mentioned along with the band, habits \
+like when they get up, reasons) as its own fact.
 - If the speaker is unknown, only keep facts that don't depend on who is speaking.
 - If new information corrects or replaces an existing memory, put it in "update" with that \
 memory's id instead of adding a new one.
@@ -94,17 +100,21 @@ def _confirmed(seen: str) -> bool:
                           r"|\[Conversation: you recognised ", seen or ""))
 
 
-def learn(user_text: str, max_reply: str, seen: str = "") -> dict | None:
-    """Update memory from one exchange. Returns the operations applied (or None if skipped)."""
-    if len(user_text.split()) < 3:
+def learn(user_text: str, max_reply: str, seen: str = "", max_before: str = "") -> dict | None:
+    """Update memory from one exchange. Returns the operations applied (or None if skipped).
+    max_before: what Max said just before, so an answer to his question can be understood."""
+    answering = max_before.strip().endswith("?")
+    if len(user_text.split()) < (1 if answering else 3):
         return None
     from .memory import get_memory
     mem = get_memory()
     speaker = speaker_from(seen)
     with _lock:
-        related = mem.search(user_text, k=8, min_sim=0.45, include_pinned=True)
+        related = mem.search((max_before[-200:] + " " + user_text) if answering else user_text,
+                             k=8, min_sim=0.45, include_pinned=True)
         known = "\n".join(f"[{h['id']}] {h['text']}" for h in related) or "(none)"
-        prompt = (f"Speaker: {speaker}\nExisting related memories:\n{known}\n\n"
+        before = f"Max had just said: {json.dumps(max_before[-300:], ensure_ascii=False)}\n" if max_before else ""
+        prompt = (f"Speaker: {speaker}\nExisting related memories:\n{known}\n\n{before}"
                   f"The speaker just said: {json.dumps(user_text, ensure_ascii=False)}\n"
                   f"Max replied: {json.dumps(max_reply, ensure_ascii=False)}")
         ops = _decide(prompt)
@@ -126,7 +136,7 @@ def learn(user_text: str, max_reply: str, seen: str = "") -> dict | None:
     return done
 
 
-def learn_async(user_text: str, max_reply: str, seen: str = "") -> None:
+def learn_async(user_text: str, max_reply: str, seen: str = "", max_before: str = "") -> None:
     """learn() in the background; errors are logged, never raised."""
     def run():
         if getattr(config, "LOG_CONVERSATIONS", True):
@@ -139,7 +149,7 @@ def learn_async(user_text: str, max_reply: str, seen: str = "") -> None:
         if not getattr(config, "LEARN_FROM_CONVERSATION", True):
             return
         try:
-            learn(user_text, max_reply, seen)
+            learn(user_text, max_reply, seen, max_before)
         except Exception as e:
             print(f"   [learning] {e}", flush=True)
     threading.Thread(target=run, daemon=True).start()
