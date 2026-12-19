@@ -361,10 +361,12 @@ person usually sits raises their scores, and he keeps learning while you talk.
   the memory database, knowledge loading, hybrid search, the conversation log, backup/restore,
   get-to-know questions, nap phrasing and the helpers, and need neither LM Studio nor the robot
   (embeddings are faked).
-- **How everything works, in depth:** the skill files in [`.claude/skills/`](.claude/skills/)
+- **How everything works, in depth:** the skill files in [`.agents/skills/`](.agents/skills/)
   explain each part (architecture, running and testing, memory, recognition, personality,
-  speed, body and hardware, privacy and releases). They're written for people and for AI coding
-  agents such as Claude Code, which load them automatically when working in this repo.
+  speed, body and hardware, privacy and releases). They use the open Agent Skills format, so
+  coding agents such as Codex, Claude Code and Cursor load them automatically; people can read
+  them too. [AGENTS.md](AGENTS.md) is the starting point for any agent (`CLAUDE.md` just points
+  to it, and `.claude/skills` links to `.agents/skills`).
 - Security: see [SECURITY.md](SECURITY.md) (Dependabot, pip-audit, CodeQL, secret scanning).
 - `examples/hello_motion.py`: a minimal SDK motion test (with Max stopped).
 - `voice_preview.py`: hear the voice presets and beeps on the robot's speaker.
