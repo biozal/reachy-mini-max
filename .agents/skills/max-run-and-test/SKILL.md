@@ -16,6 +16,13 @@ the robot daemon, quits the Reachy Mini Control app (it kills other daemons), th
 `python -m max.main`. Startup takes about 90 s; it's ready when the log shows
 `👂 Listening…` and he says "Beep boop! Hi, I'm Max."
 
+`run_max.sh` also **supervises** Max: if he exits for any reason other than a normal stop
+(exit 0 from Ctrl-C/`pkill -INT`, 130, or 143 from SIGTERM), it starts him again after 5 s,
+giving up after 5 restarts in 10 minutes. Exit 75 means his mic stalled and he asked for a
+fresh start. Every exit is listed in `data/max_exits.log`; a hard crash (segfault, abort)
+writes the Python stacks of all threads to `data/crash_traces.log`; SIGTERM prints
+`⚠️ Max got SIGTERM`. Look there first when Max "just disappeared".
+
 ## Never run two Max processes
 
 Two copies fight over the motors and the robot **shakes violently**. `run_max.sh` refuses to
@@ -25,12 +32,12 @@ unanchored one also matches your own shell command.
 ## Safe restart
 
 ```sh
+pkill -f "run_max.sh"        # FIRST: tell the supervisor to stop, or it restarts Max
 pkill -INT -f "^python -m max\.main"
 for i in $(seq 1 30); do pgrep -f "^python -m max\.main" >/dev/null || break; sleep 1; done
 pgrep -f "^python -m max\.main" >/dev/null && { pkill -TERM -f "^python -m max\.main"; sleep 8; \
   pkill -9 -f "^python -m max\.main"; }
-pkill -f "run_max.sh"
-pgrep -f "max\.main" && echo "STILL RUNNING - do not start another"
+pgrep -f "max\.main|run_max" && echo "STILL RUNNING - do not start another"
 ./run_max.sh > /tmp/max_run.log 2>&1 &
 ```
 

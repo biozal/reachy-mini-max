@@ -55,7 +55,7 @@ if ! curl -s -m 1 http://localhost:8000/api/daemon/status >/dev/null; then
   echo "Starting robot daemon…"
   reachy-mini-daemon > /tmp/max_daemon.log 2>&1 &
   OWN_DAEMON=$!
-  trap 'echo "Stopping robot daemon…"; kill -INT $OWN_DAEMON 2>/dev/null; wait $OWN_DAEMON 2>/dev/null' EXIT INT TERM
+  trap 'echo "Stopping robot daemon…"; kill -INT $OWN_DAEMON 2>/dev/null; wait $OWN_DAEMON 2>/dev/null' EXIT
   for i in {1..40}; do
     curl -s -m 1 http://localhost:8000/api/daemon/status >/dev/null && break
     sleep 0.5
@@ -64,4 +64,33 @@ fi
 
 # Fully offline: never contact Hugging Face once models are downloaded.
 export HF_HUB_OFFLINE=1
-python -m max.main
+
+# Keep Max running. A normal stop (Ctrl-C, or `pkill -INT` → exit 0) ends the loop; anything
+# else (a crash, being killed, or exit 75 when his mic stalled and he needs a fresh start)
+# starts him again. Gives up after 5 restarts in 10 minutes so a broken setup can't loop.
+# Every exit is noted in data/max_exits.log.
+mkdir -p data
+STOPPING=""
+trap 'STOPPING=1' INT TERM
+RESTARTS=()
+while true; do
+  python -m max.main
+  CODE=$?
+  echo "$(date '+%Y-%m-%d %H:%M:%S') Max exited with code $CODE" >> data/max_exits.log
+  [[ -n "$STOPPING" || $CODE -eq 0 || $CODE -eq 130 || $CODE -eq 143 ]] && break
+  NOW=$(date +%s)
+  RECENT=($NOW)
+  for T in $RESTARTS; do (( T > NOW - 600 )) && RECENT+=($T); done   # last 10 minutes only
+  RESTARTS=($RECENT)
+  if (( ${#RESTARTS} > 5 )); then
+    echo "✗ Max keeps stopping (${#RESTARTS} times in 10 minutes); not restarting him again." | tee -a data/max_exits.log
+    break
+  fi
+  if pgrep -f "^python -m max\.main" >/dev/null; then
+    echo "Another Max is already running; not starting a second." | tee -a data/max_exits.log
+    break
+  fi
+  echo "↻ $(date '+%H:%M:%S') Max stopped unexpectedly (code $CODE); starting him again in 5 s…"
+  sleep 5
+  [[ -n "$STOPPING" ]] && break
+done

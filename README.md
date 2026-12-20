@@ -50,7 +50,7 @@ carry over to other setups.
 | Module | What it does |
 |---|---|
 | `max/main.py` | The main loop: listen → transcribe → wake word → commands or answer. Owns the robot's audio, health log, songs, and face/voice learning. |
-| `max/ears.py` | Mic audio → speech segments (Silero VAD) → text (mlx-whisper). Includes a watchdog that restarts a stalled mic. |
+| `max/ears.py` | Mic audio → speech segments (Silero VAD) → text (mlx-whisper). Includes a watchdog: if the mic stalls, Max exits and `run_max.sh` starts him fresh. |
 | `max/brain.py` | Streams answers from the local LLM, runs tool calls, hands off to Hermes/Codex, keeps short-term history. |
 | `max/tools.py` | The LLM's tools: weather, web search, read web page, plus the tool schemas. |
 | `max/sports.py` | ESPN public API: team records, live games, schedules, news; keeps a short summary in the prompt. |
@@ -120,7 +120,11 @@ ever goes quiet, that line shows why. Each reply also logs where the time went:
 `⏱ from end of speech to brain`, `notes` (memory search) and `model first token`.
 
 `run_max.sh` refuses to start a second Max (two copies fight over the motors and shake the
-robot). To stop him, press Ctrl-C, or `pkill -INT -f "^python -m max\.main"`.
+robot). It also keeps him running: if he crashes, is killed, or exits because his mic stalled,
+it starts him again (at most 5 times in 10 minutes). Every exit is noted in
+`data/max_exits.log`, and a hard crash leaves Python stack traces in `data/crash_traces.log`.
+To stop him, press Ctrl-C, or `pkill -f run_max.sh; pkill -INT -f "^python -m max\.main"`
+(the wrapper first, so it doesn't start him again).
 
 ## Max Monitor (diagnostics app)
 

@@ -15,7 +15,7 @@ from reachy_mini import ReachyMini
 from . import config
 from .body import Body, chirp, droid_chatter
 from .brain import Brain
-from .ears import Ears
+from .ears import Ears, MicStalled
 from .voice import Voice
 from . import reminders
 from . import hermes_link
@@ -816,11 +816,34 @@ def _own_media(mini: ReachyMini) -> None:
     mini.media_manager = MediaManager(backend=MediaBackend.LOCAL)
 
 
+def _record_crashes() -> None:
+    """Leave a trace if Max dies: Python stacks on a hard crash, a line on SIGTERM.
+
+    On 2026-12-18 Max vanished with no error and no crash report; these make the next time
+    explainable. Traces go to data/crash_traces.log (kept across restarts, git-ignored).
+    """
+    import faulthandler
+    import signal
+    from pathlib import Path
+    log = Path(__file__).resolve().parent.parent / "data" / "crash_traces.log"
+    log.parent.mkdir(exist_ok=True)
+    f = open(log, "a", buffering=1)
+    f.write(f"--- Max started {time.strftime('%Y-%m-%d %H:%M:%S')} (pid {__import__('os').getpid()})\n")
+    faulthandler.enable(file=f, all_threads=True)    # segfaults, aborts, bus errors
+
+    def on_term(signum, _frame):
+        print(f"\n⚠️  {time.strftime('%H:%M:%S')} Max got SIGTERM: something asked him to stop", flush=True)
+        raise SystemExit(143)
+    signal.signal(signal.SIGTERM, on_term)
+
+
 def main() -> None:
     """Entry point: claim the robot's media for this process, start Max, clean up on Ctrl-C."""
     if getattr(config, "DIAG_ENABLED", False):
         from .diag import LogBuffer
         LogBuffer.install()               # keep the log for the MaxMonitor app
+    _record_crashes()
+    exit_code = 0
     _skip_sdk_camera()
     if config.REQUIRE_ROBOT_SPEAKER:
         check_robot_speaker()
@@ -838,6 +861,17 @@ def main() -> None:
                 mini.stop_head_tracking()
             except Exception:
                 pass
+        except MicStalled as e:
+            # Don't touch the audio pipeline here: a fresh process sets it up properly.
+            print(f"\n🔁 {time.strftime('%H:%M:%S')} {e}: restarting Max so his hearing comes back", flush=True)
+            exit_code = MicStalled.EXIT_CODE
+            try:
+                mini.disable_wobbling()
+                mini.stop_head_tracking()
+            except Exception:
+                pass
+    if exit_code:
+        sys.exit(exit_code)
 
 
 if __name__ == "__main__":

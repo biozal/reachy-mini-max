@@ -13,6 +13,17 @@ SR = 16000
 FRAME = 512  # samples per Silero VAD frame at 16 kHz (32 ms)
 
 
+class MicStalled(BaseException):
+    """The mic stopped delivering audio. Max exits (code 75) and run_max.sh starts him fresh.
+
+    Restarting the audio pipeline inside the running process (stop_recording/start_recording)
+    left Max deaf, leaking memory, or, on 2026-12-18 after a macOS audio reset, dead. A new
+    process sets up the robot's audio from scratch. A BaseException, like KeyboardInterrupt, so
+    no `except Exception` along the way can swallow it.
+    """
+    EXIT_CODE = 75
+
+
 class Ears:
     """Max's hearing: pulls robot-mic audio, finds speech with Silero VAD, transcribes with Whisper."""
     def __init__(self, media):
@@ -39,11 +50,11 @@ class Ears:
         self.vad.reset_states()
 
     def _watchdog(self) -> None:
-        """Restart the mic if it stalls, so Max can't go deaf without anyone noticing.
+        """Notice a stalled mic, so Max can't go deaf without anyone noticing.
 
         Every few seconds, compare the samples received with what the mic should have sent.
-        Under half means the capture pipeline is stuck (GStreamer's "Can't record audio fast
-        enough" loop): restart it.
+        Under half for two checks in a row (or 10 s of pure digital silence) means the capture
+        pipeline is stuck: raise MicStalled so Max restarts as a fresh process.
         """
         elapsed = time.monotonic() - self._watch_t
         if elapsed < 3.0:
@@ -54,17 +65,14 @@ class Ears:
                        "vad": getattr(self, "_vad_max", 0.0)}
         self._silent_s = (getattr(self, "_silent_s", 0.0) + elapsed) if peak < 1e-5 else 0.0
         if self._silent_s >= 10:
-            print("   [ears] mic is sending pure silence; restarting it", flush=True)
-            self._silent_s = 0.0
-            rate = 0.0  # fall through to the restart below
+            raise MicStalled("mic is sending pure silence")
         if rate < SR * 0.5:
-            print(f"   [ears] mic stalled ({rate:.0f} of {SR} samples/s); restarting it", flush=True)
-            self.media.stop_recording()
-            time.sleep(0.3)
-            self.media.start_recording()
-            self.media.start_playing()
-            self._buf = np.zeros(0, dtype=np.float32)
-            self.vad.reset_states()
+            self._slow = getattr(self, "_slow", 0) + 1
+            print(f"   [ears] mic slow ({rate:.0f} of {SR} samples/s)", flush=True)
+            if self._slow >= 2:
+                raise MicStalled(f"mic stalled ({rate:.0f} of {SR} samples/s)")
+        else:
+            self._slow = 0
         self._watch_t, self._watch_n = time.monotonic(), 0
 
     def take_health(self) -> dict:

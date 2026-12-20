@@ -38,8 +38,11 @@ and back on before any move.
   Never play test audio through the Mac.
 - The mic array cancels the robot's own speaker, so you can't test hearing by playing speech
   through him.
-- `ears.py` watchdog restarts the mic when under half the samples arrive or it's pure silence
-  for 10 s.
+- `ears.py` watchdog: when under half the samples arrive for two 3-second checks in a row, or
+  it's pure silence for 10 s, it raises `MicStalled` and Max exits with code 75; `run_max.sh`
+  starts him again as a fresh process. **Never** call `stop_recording()`/`start_recording()` on
+  the running pipeline: that left Max deaf and leaking, and on 2026-12-18 (right after macOS's
+  audio system dropped every connection) he died with no error at all.
 
 ## Naps (`max/naptime.py`, `max/mic.py`, `Max.nap()`)
 
