@@ -1,7 +1,7 @@
 # Max — tested on macOS (Apple Silicon), Python 3.12. Install with scripts/setup.sh.
 # reachy-mini is pinned: max/main.py works around a camera memory leak in 1.16 (see README).
 reachy-mini==1.16.0         # robot SDK + daemon (brings GStreamer and PyGObject wheels)
-openai==3.69.1              # client for LM Studio's and Hermes' OpenAI-compatible APIs
+openai==3.73.0              # client for LM Studio's and Hermes' OpenAI-compatible APIs
 httpx==0.29.0
 mlx-whisper==0.4.3          # speech-to-text on Apple Silicon
 silero-vad==6.3             # voice activity detection
