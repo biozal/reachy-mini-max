@@ -5,7 +5,7 @@ openai==3.69.1              # client for LM Studio's and Hermes' OpenAI-compatib
 httpx==0.29.0
 mlx-whisper==0.4.3          # speech-to-text on Apple Silicon
 silero-vad==6.3             # voice activity detection
-torch==2.15.0
+torch==2.16.0
 torchaudio==2.11.1
 kokoro-onnx==0.6.1          # text-to-speech
 onnxruntime==1.32.0
